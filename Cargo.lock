@@ -4769,6 +4769,9 @@ dependencies = [
 name = "repub-export-vector"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "image 0.24.9",
  "pdf-writer",
  "repub-color",
  "repub-fonts",

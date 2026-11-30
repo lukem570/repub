@@ -98,6 +98,7 @@ cfb = "0.9"
 pdf-writer = "0.9"
 quick-xml = "0.31"
 zip = { version = "0.6", default-features = false, features = ["deflate"] }
+flate2 = "1"
 
 # Text
 unicode-linebreak = "0.1"

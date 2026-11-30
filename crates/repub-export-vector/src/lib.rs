@@ -78,6 +78,70 @@ mod tests {
     }
 
     #[test]
+    fn pdf_text_matrix_keeps_glyphs_upright() {
+        let doc = sample_doc();
+        let fonts = SystemFontProvider::new().unwrap();
+        let bytes = export_pdf_bytes(&doc, &PdfOptions::default(), &fonts).unwrap();
+        // The page CTM is y-flipped, so every text matrix must flip back:
+        // "1 0 0 -1 x y Tm". A "1 0 0 1 ..." matrix drew the text mirrored at
+        // the bottom of the page.
+        let upright_tm = bytes
+            .windows(64)
+            .any(|w| w.ends_with(b" Tm") && window_has(w, b" 0 0 -1 "));
+        assert!(
+            upright_tm,
+            "glyph text matrices should flip the page's flip"
+        );
+        let mirrored_tm = bytes
+            .windows(32)
+            .any(|w| w.ends_with(b" Tm") && window_has(w, b"1 0 0 1 "));
+        assert!(!mirrored_tm, "no text matrix should keep the page's flip");
+    }
+
+    #[test]
+    fn pdf_embeds_a_picture_as_an_image_xobject() {
+        use base64::Engine as _;
+        use repub_model::shape::{ImageSource, ShapeKind};
+
+        let mut doc = sample_doc();
+        let mut png = Vec::new();
+        let img = image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255]));
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+        let mut pic = Shape::picture(Rect::new(100.0, 300.0, 200.0, 150.0));
+        if let ShapeKind::Picture(data) = &mut pic.kind {
+            data.set_source(ImageSource::Embedded {
+                data: b64,
+                mime_type: "image/png".into(),
+            });
+        }
+        doc.page_mut(0).unwrap().add_shape(pic);
+
+        let fonts = SystemFontProvider::new().unwrap();
+        let bytes = export_pdf_bytes(&doc, &PdfOptions::default(), &fonts).unwrap();
+        assert!(
+            find(&bytes, b"/Subtype /Image"),
+            "the PDF should contain an image XObject"
+        );
+        assert!(
+            find(&bytes, b"/Im0 Do"),
+            "the content stream should draw the embedded image"
+        );
+    }
+
+    /// Whether `needle` occurs in `haystack`.
+    fn find(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack.windows(needle.len()).any(|w| w == needle)
+    }
+
+    /// Whether `needle` occurs in one scanning window.
+    fn window_has(window: &[u8], needle: &[u8]) -> bool {
+        window.windows(needle.len()).any(|w| w == needle)
+    }
+
+    #[test]
     fn pdf_out_of_range_page_errors() {
         let doc = sample_doc();
         let fonts = SystemFontProvider::new().unwrap();

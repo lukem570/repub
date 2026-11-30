@@ -13,6 +13,9 @@ repub-scene = { workspace = true }
 repub-fonts = { workspace = true }
 pdf-writer = "0.12"
 thiserror = { workspace = true }
+image = { workspace = true }
+base64 = { workspace = true }
+flate2 = { workspace = true }
 
 [lints]
 workspace = true
