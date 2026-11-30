@@ -50,12 +50,22 @@ impl TemplatesDialog {
         }
         let mut created = None;
         let mut result = None;
+        // The popup must fit the screen: the two inner lists get the height
+        // left after the dialog's fixed chrome (search row, labels, buttons),
+        // and the window itself scrolls as a last resort on very short
+        // screens instead of running past the viewport
+        let avail = ctx.content_rect().shrink(12.0);
+        let list_max = (avail.height() - 190.0).clamp(120.0, 320.0);
+        let fields_max = (avail.height() - 280.0).clamp(96.0, 260.0);
         egui::Window::new("New from Template")
+            .id(egui::Id::unique("templates_dialog"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .max_height(avail.height())
+            .vscroll(true)
             .show(ctx, |ui| {
-                ui.set_min_width(640.0);
+                ui.set_min_width(640.0_f32.min(avail.width() - 24.0));
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.search)
@@ -84,12 +94,12 @@ impl TemplatesDialog {
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(220.0);
-                        self.list(ui);
+                        self.list(ui, list_max);
                     });
                     ui.separator();
                     ui.vertical(|ui| {
                         ui.set_min_width(380.0);
-                        self.details(ui);
+                        self.details(ui, fields_max);
                     });
                 });
                 if let Some(error) = &self.error {
@@ -125,14 +135,14 @@ impl TemplatesDialog {
         found
     }
 
-    fn list(&mut self, ui: &mut egui::Ui) {
+    fn list(&mut self, ui: &mut egui::Ui, max_height: f32) {
         let templates: Vec<(String, String)> = self
             .matching()
             .iter()
             .map(|t| (t.metadata.id.clone(), t.metadata.name.clone()))
             .collect();
         egui::ScrollArea::vertical()
-            .max_height(320.0)
+            .max_height(max_height)
             .id_salt("template_list")
             .show(ui, |ui| {
                 if templates.is_empty() {
@@ -151,7 +161,7 @@ impl TemplatesDialog {
             });
     }
 
-    fn details(&mut self, ui: &mut egui::Ui) {
+    fn details(&mut self, ui: &mut egui::Ui, max_height: f32) {
         let Some(template) = self.selected.as_deref().and_then(|id| self.library.get(id)) else {
             ui.label("Choose a template to see what you can fill in.");
             return;
@@ -177,7 +187,7 @@ impl TemplatesDialog {
         ui.add_space(8.0);
         let placeholders: Vec<_> = template.placeholders.clone();
         egui::ScrollArea::vertical()
-            .max_height(260.0)
+            .max_height(max_height)
             .id_salt("template_fields")
             .show(ui, |ui| {
                 for p in placeholders {
@@ -282,6 +292,45 @@ mod tests {
                 Err(e) => assert!(!e.is_empty(), "{id}"),
             }
         }
+    }
+
+    #[test]
+    fn the_dialog_fits_a_short_screen() {
+        let mut dialog = TemplatesDialog::new();
+        dialog.open();
+        // The template with the most fields makes the details pane tallest
+        dialog.selected = dialog
+            .library
+            .all()
+            .max_by_key(|t| t.placeholders.len())
+            .map(|t| t.metadata.id.clone());
+
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(900.0, 380.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        // A window settles its size over a couple of passes
+        let mut rect = egui::Rect::NOTHING;
+        for _ in 0..3 {
+            let mut out = ctx.run_pass(input.clone(), |ctx| {
+                dialog.show(ctx);
+            });
+            out.textures_delta.clear();
+            ctx.tex_manager().write().take_delta().clear();
+            rect = ctx
+                .memory(|m| m.area_rect(egui::Id::unique("templates_dialog")))
+                .expect("the dialog window is on screen");
+        }
+        assert!(
+            rect.height() <= screen.height(),
+            "the popup fits the screen height: {rect:?} in {screen:?}"
+        );
+        assert!(
+            screen.expand(1.0).contains_rect(rect),
+            "the popup stays on screen: {rect:?} in {screen:?}"
+        );
     }
 
     #[test]
