@@ -545,7 +545,8 @@ impl FontProvider for SystemFontProvider {
     fn font_file(&self, family: &str, weight: u16, italic: bool) -> Option<Arc<Vec<u8>>> {
         // Mirror get_font_with_fallback: the requested family first, then each
         // fallback family, finally the default font's own bytes.
-        let families = std::iter::once(family).chain(self.fallback_fonts.iter().map(String::as_str));
+        let families =
+            std::iter::once(family).chain(self.fallback_fonts.iter().map(String::as_str));
         for fam in families {
             let key = Self::font_key(fam, weight, italic);
             if let Some(data) = self.data.get(&key) {

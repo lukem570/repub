@@ -326,7 +326,14 @@ fn build_content(
     }
 
     for prim in &scene.primitives {
-        emit_primitive(&mut content, prim, font_names, embedded_fonts, images, alphas);
+        emit_primitive(
+            &mut content,
+            prim,
+            font_names,
+            embedded_fonts,
+            images,
+            alphas,
+        );
     }
     content
 }
@@ -565,7 +572,9 @@ fn embed_font(
     for &ch in chars {
         let gid = face.glyph_index(ch).map(|g| g.0).unwrap_or(0);
         glyphs.insert(ch, gid);
-        let advance = face.glyph_hor_advance(ttf_parser::GlyphId(gid)).unwrap_or(0);
+        let advance = face
+            .glyph_hor_advance(ttf_parser::GlyphId(gid))
+            .unwrap_or(0);
         widths.insert(gid, advance as f32 * em);
     }
 
@@ -674,7 +683,11 @@ fn postscript_name(face: &ttf_parser::Face) -> Option<String> {
         if n.name_id != ttf_parser::name_id::POST_SCRIPT_NAME {
             return None;
         }
-        let name: String = n.to_string()?.chars().filter(|c| !c.is_whitespace()).collect();
+        let name: String = n
+            .to_string()?
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
         (!name.is_empty()).then_some(name)
     })
 }

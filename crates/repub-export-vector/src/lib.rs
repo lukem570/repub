@@ -99,10 +99,27 @@ mod tests {
         assert!(!mirrored_tm, "no text matrix should keep the page's flip");
     }
 
+    /// A provider that can hand the exporter a font file for the default
+    /// text style. The platform default face may be un-embeddable (macOS
+    /// resolves a .ttc collection), so the bundled font is loaded under the
+    /// default style's family explicitly.
+    fn embedding_fonts() -> SystemFontProvider {
+        let mut fonts = SystemFontProvider::new().unwrap();
+        fonts
+            .load_font(
+                "Arial",
+                400,
+                false,
+                include_bytes!("../../../assets/fonts/fallback.ttf").to_vec(),
+            )
+            .unwrap();
+        fonts
+    }
+
     #[test]
     fn pdf_embeds_the_layout_font() {
         let doc = sample_doc();
-        let fonts = SystemFontProvider::new().unwrap();
+        let fonts = embedding_fonts();
         let bytes = export_pdf_bytes(&doc, &PdfOptions::default(), &fonts).unwrap();
         assert!(
             find(&bytes, b"/Subtype /Type0"),
@@ -136,7 +153,7 @@ mod tests {
         );
         page.add_shape(text);
 
-        let fonts = SystemFontProvider::new().unwrap();
+        let fonts = embedding_fonts();
         let bytes = export_pdf_bytes(&doc, &PdfOptions::default(), &fonts).unwrap();
         // With the layout font embedded, glyphs are shown as two-byte glyph
         // ids; the old WinAnsi path replaced each of these characters with a
