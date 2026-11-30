@@ -233,6 +233,16 @@ pub trait FontProvider: Send + Sync {
     fn get_kerning(&self, _font: &Font, left: char, right: char, size: f64) -> f64 {
         get_kerning_adjustment(left, right, size)
     }
+
+    /// The raw bytes of the font file that [`get_font_with_fallback`] would
+    /// resolve for this request, so exporters can embed the same face the
+    /// layout was measured with. `None` when the provider cannot supply an
+    /// embeddable file (the exporter then falls back to a standard font).
+    ///
+    /// [`get_font_with_fallback`]: FontProvider::get_font_with_fallback
+    fn font_file(&self, _family: &str, _weight: u16, _italic: bool) -> Option<Arc<Vec<u8>>> {
+        None
+    }
 }
 
 /// Get kerning adjustment from the built-in kerning table.
@@ -318,10 +328,14 @@ pub const DEFAULT_FALLBACK_FONTS: &[&str] = &[
 pub struct SystemFontProvider {
     /// Loaded fonts by cache key
     fonts: HashMap<String, Arc<Font>>,
+    /// Raw font-file bytes by the same cache key, for export embedding
+    data: HashMap<String, Arc<Vec<u8>>>,
     /// Font family to weights/styles mapping for smart matching
     font_families: HashMap<String, Vec<(u16, bool)>>,
     /// Default font
     default: Arc<Font>,
+    /// Raw bytes behind the default font, when they are embeddable
+    default_data: Option<Arc<Vec<u8>>>,
     /// Fallback font chain
     fallback_fonts: Vec<String>,
 }
@@ -330,12 +344,14 @@ impl SystemFontProvider {
     /// Create a new system font provider.
     pub fn new() -> FontResult<Self> {
         // Create a default font (built-in)
-        let default = Self::create_default_font()?;
+        let (default, default_data) = Self::create_default_font()?;
 
         Ok(Self {
             fonts: HashMap::new(),
+            data: HashMap::new(),
             font_families: HashMap::new(),
             default,
+            default_data,
             fallback_fonts: DEFAULT_FALLBACK_FONTS
                 .iter()
                 .map(|s| s.to_string())
@@ -345,12 +361,14 @@ impl SystemFontProvider {
 
     /// Create a new system font provider with custom fallbacks.
     pub fn with_fallbacks(fallbacks: Vec<String>) -> FontResult<Self> {
-        let default = Self::create_default_font()?;
+        let (default, default_data) = Self::create_default_font()?;
 
         Ok(Self {
             fonts: HashMap::new(),
+            data: HashMap::new(),
             font_families: HashMap::new(),
             default,
+            default_data,
             fallback_fonts: fallbacks,
         })
     }
@@ -360,8 +378,8 @@ impl SystemFontProvider {
         self.fallback_fonts = fallbacks;
     }
 
-    /// Create the default font.
-    fn create_default_font() -> FontResult<Arc<Font>> {
+    /// Create the default font, with its raw file bytes when embeddable.
+    fn create_default_font() -> FontResult<(Arc<Font>, Option<Arc<Vec<u8>>>)> {
         // Use fontdue's built-in font for now
         // In a real implementation, we'd load a system font
         let _settings = FontSettings::default();
@@ -371,17 +389,18 @@ impl SystemFontProvider {
         #[cfg(target_os = "macos")]
         {
             // Try to load system font on macOS
-            if let Some(font) = Self::try_load_system_font() {
-                return Ok(font);
+            if let Some(found) = Self::try_load_system_font() {
+                return Ok(found);
             }
         }
 
         // Fallback to a minimal embedded font
-        Self::create_fallback_font()
+        let (font, data) = Self::create_fallback_font()?;
+        Ok((font, Some(data)))
     }
 
     #[cfg(target_os = "macos")]
-    fn try_load_system_font() -> Option<Arc<Font>> {
+    fn try_load_system_font() -> Option<(Arc<Font>, Option<Arc<Vec<u8>>>)> {
         use std::fs;
 
         // Try common macOS font paths
@@ -393,8 +412,11 @@ impl SystemFontProvider {
 
         for path in &paths {
             if let Ok(data) = fs::read(path) {
-                if let Ok(font) = Font::from_bytes(data, FontSettings::default()) {
-                    return Some(Arc::new(font));
+                if let Ok(font) = Font::from_bytes(data.as_slice(), FontSettings::default()) {
+                    // A .ttc collection cannot be embedded as a single
+                    // TrueType font file, so exporters get no bytes for it.
+                    let embeddable = ttf_parser::fonts_in_collection(&data).is_none();
+                    return Some((Arc::new(font), embeddable.then(|| Arc::new(data))));
                 }
             }
         }
@@ -404,11 +426,12 @@ impl SystemFontProvider {
 
     /// The bundled font, used when the system has none to offer (a bare Linux install, the
     /// browser).
-    fn create_fallback_font() -> FontResult<Arc<Font>> {
+    fn create_fallback_font() -> FontResult<(Arc<Font>, Arc<Vec<u8>>)> {
         const FALLBACK_FONT: &[u8] = include_bytes!("../../../assets/fonts/fallback.ttf");
-        Font::from_bytes(FALLBACK_FONT, FontSettings::default())
+        let font = Font::from_bytes(FALLBACK_FONT, FontSettings::default())
             .map(Arc::new)
-            .map_err(|e| FontError::InvalidFont(e.to_string()))
+            .map_err(|e| FontError::InvalidFont(e.to_string()))?;
+        Ok((font, Arc::new(FALLBACK_FONT.to_vec())))
     }
 
     /// Load a font from bytes.
@@ -419,11 +442,12 @@ impl SystemFontProvider {
         italic: bool,
         data: Vec<u8>,
     ) -> FontResult<()> {
-        let font = Font::from_bytes(data, FontSettings::default())
+        let font = Font::from_bytes(data.as_slice(), FontSettings::default())
             .map_err(|e| FontError::InvalidFont(e.to_string()))?;
 
         let key = Self::font_key(family, weight, italic);
-        self.fonts.insert(key, Arc::new(font));
+        self.fonts.insert(key.clone(), Arc::new(font));
+        self.data.insert(key, Arc::new(data));
 
         // Track font family variants for smart matching
         let family_lower = family.to_lowercase();
@@ -443,6 +467,12 @@ impl SystemFontProvider {
     /// Find the closest matching font variant for a family.
     /// Returns the best match based on weight and italic preferences.
     fn find_closest_match(&self, family: &str, weight: u16, italic: bool) -> Option<Arc<Font>> {
+        let key = self.find_closest_key(family, weight, italic)?;
+        self.fonts.get(&key).cloned()
+    }
+
+    /// The cache key of the closest matching variant for a family.
+    fn find_closest_key(&self, family: &str, weight: u16, italic: bool) -> Option<String> {
         let family_lower = family.to_lowercase();
         let variants = self.font_families.get(&family_lower)?;
 
@@ -465,8 +495,7 @@ impl SystemFontProvider {
             .iter()
             .min_by_key(|(w, _)| ((*w as i32) - (weight as i32)).abs())?;
 
-        let key = Self::font_key(family, closest.0, closest.1);
-        self.fonts.get(&key).cloned()
+        Some(Self::font_key(family, closest.0, closest.1))
     }
 }
 
@@ -474,16 +503,16 @@ impl Default for SystemFontProvider {
     fn default() -> Self {
         Self::new().unwrap_or_else(|_| {
             // Create with no default font - will panic on use
+            const FALLBACK_FONT: &[u8] = include_bytes!("../../../assets/fonts/fallback.ttf");
             Self {
                 fonts: HashMap::new(),
+                data: HashMap::new(),
                 font_families: HashMap::new(),
                 default: Arc::new(
-                    Font::from_bytes(
-                        include_bytes!("../../../assets/fonts/fallback.ttf").as_slice(),
-                        FontSettings::default(),
-                    )
-                    .expect("Failed to load fallback font"),
+                    Font::from_bytes(FALLBACK_FONT, FontSettings::default())
+                        .expect("Failed to load fallback font"),
                 ),
+                default_data: Some(Arc::new(FALLBACK_FONT.to_vec())),
                 fallback_fonts: DEFAULT_FALLBACK_FONTS
                     .iter()
                     .map(|s| s.to_string())
@@ -512,11 +541,30 @@ impl FontProvider for SystemFontProvider {
     fn fallback_fonts(&self) -> &[String] {
         &self.fallback_fonts
     }
+
+    fn font_file(&self, family: &str, weight: u16, italic: bool) -> Option<Arc<Vec<u8>>> {
+        // Mirror get_font_with_fallback: the requested family first, then each
+        // fallback family, finally the default font's own bytes.
+        let families = std::iter::once(family).chain(self.fallback_fonts.iter().map(String::as_str));
+        for fam in families {
+            let key = Self::font_key(fam, weight, italic);
+            if let Some(data) = self.data.get(&key) {
+                return Some(data.clone());
+            }
+            if let Some(close) = self.find_closest_key(fam, weight, italic) {
+                if let Some(data) = self.data.get(&close) {
+                    return Some(data.clone());
+                }
+            }
+        }
+        self.default_data.clone()
+    }
 }
 
 /// Embedded font provider for fonts bundled with documents.
 pub struct EmbeddedFontProvider {
     fonts: HashMap<String, Arc<Font>>,
+    data: HashMap<String, Arc<Vec<u8>>>,
     fallback: Arc<dyn FontProvider>,
 }
 
@@ -525,6 +573,7 @@ impl EmbeddedFontProvider {
     pub fn new(fallback: Arc<dyn FontProvider>) -> Self {
         Self {
             fonts: HashMap::new(),
+            data: HashMap::new(),
             fallback,
         }
     }
@@ -537,11 +586,12 @@ impl EmbeddedFontProvider {
         italic: bool,
         data: Vec<u8>,
     ) -> FontResult<()> {
-        let font = Font::from_bytes(data, FontSettings::default())
+        let font = Font::from_bytes(data.as_slice(), FontSettings::default())
             .map_err(|e| FontError::InvalidFont(e.to_string()))?;
 
         let key = format!("{}:{}:{}", family.to_lowercase(), weight, italic);
-        self.fonts.insert(key, Arc::new(font));
+        self.fonts.insert(key.clone(), Arc::new(font));
+        self.data.insert(key, Arc::new(data));
         Ok(())
     }
 }
@@ -562,6 +612,14 @@ impl FontProvider for EmbeddedFontProvider {
     fn fallback_fonts(&self) -> &[String] {
         self.fallback.fallback_fonts()
     }
+
+    fn font_file(&self, family: &str, weight: u16, italic: bool) -> Option<Arc<Vec<u8>>> {
+        let key = format!("{}:{}:{}", family.to_lowercase(), weight, italic);
+        self.data
+            .get(&key)
+            .cloned()
+            .or_else(|| self.fallback.font_file(family, weight, italic))
+    }
 }
 
 /// Web font provider for WASM targets.
@@ -570,10 +628,14 @@ impl FontProvider for EmbeddedFontProvider {
 pub struct WebFontProvider {
     /// Cached fonts loaded from the browser
     fonts: HashMap<String, Arc<Font>>,
+    /// Raw font-file bytes by cache key, for export embedding
+    data: HashMap<String, Arc<Vec<u8>>>,
     /// Fallback font chain
     fallback_fonts: Vec<String>,
     /// Default font (must be loaded)
     default: Option<Arc<Font>>,
+    /// Raw bytes behind the default font
+    default_data: Option<Arc<Vec<u8>>>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -585,20 +647,23 @@ impl WebFontProvider {
     pub fn new() -> Self {
         Self {
             fonts: HashMap::new(),
+            data: HashMap::new(),
             fallback_fonts: vec![
                 "Arial".to_string(),
                 "Helvetica".to_string(),
                 "sans-serif".to_string(),
             ],
             default: None,
+            default_data: None,
         }
     }
 
     /// Set the default font from bytes.
     pub fn set_default_font(&mut self, data: Vec<u8>) -> FontResult<()> {
-        let font = Font::from_bytes(data, FontSettings::default())
+        let font = Font::from_bytes(data.as_slice(), FontSettings::default())
             .map_err(|e| FontError::InvalidFont(e.to_string()))?;
         self.default = Some(Arc::new(font));
+        self.default_data = Some(Arc::new(data));
         Ok(())
     }
 
@@ -610,11 +675,12 @@ impl WebFontProvider {
         italic: bool,
         data: Vec<u8>,
     ) -> FontResult<()> {
-        let font = Font::from_bytes(data, FontSettings::default())
+        let font = Font::from_bytes(data.as_slice(), FontSettings::default())
             .map_err(|e| FontError::InvalidFont(e.to_string()))?;
 
         let key = Self::font_key(family, weight, italic);
-        self.fonts.insert(key, Arc::new(font));
+        self.fonts.insert(key.clone(), Arc::new(font));
+        self.data.insert(key, Arc::new(data));
         Ok(())
     }
 
@@ -672,6 +738,14 @@ impl FontProvider for WebFontProvider {
     fn fallback_fonts(&self) -> &[String] {
         &self.fallback_fonts
     }
+
+    fn font_file(&self, family: &str, weight: u16, italic: bool) -> Option<Arc<Vec<u8>>> {
+        let key = Self::font_key(family, weight, italic);
+        self.data
+            .get(&key)
+            .cloned()
+            .or_else(|| self.default_data.clone())
+    }
 }
 
 #[cfg(test)]
@@ -681,8 +755,34 @@ mod tests {
     #[test]
     fn a_default_font_exists_without_any_system_fonts() {
         // The bundled font keeps exports working on a machine (or browser) with no fonts
-        let font = SystemFontProvider::create_fallback_font().expect("bundled font loads");
+        let (font, data) = SystemFontProvider::create_fallback_font().expect("bundled font loads");
         assert!(font.horizontal_line_metrics(12.0).is_some());
+        assert!(!data.is_empty(), "the bundled font has embeddable bytes");
+    }
+
+    #[test]
+    fn font_file_resolves_like_the_font_lookup() {
+        let mut provider = SystemFontProvider::default();
+
+        // No fonts loaded: every request resolves to the default font's bytes
+        let default_bytes = provider
+            .font_file("Nope", 400, false)
+            .expect("default bytes");
+
+        let real = include_bytes!("../../../assets/fonts/fallback.ttf").to_vec();
+        provider
+            .load_font("TestFont", 700, false, real.clone())
+            .expect("font loads");
+
+        // Exact and closest-weight requests both find the loaded file
+        let exact = provider.font_file("TestFont", 700, false).unwrap();
+        assert_eq!(exact.as_slice(), real.as_slice());
+        let close = provider.font_file("TestFont", 500, false).unwrap();
+        assert_eq!(close.as_slice(), real.as_slice());
+
+        // Unknown families still fall back to the default bytes
+        let fallback = provider.font_file("Unknown", 400, true).unwrap();
+        assert_eq!(fallback.as_slice(), default_bytes.as_slice());
     }
 
     #[test]

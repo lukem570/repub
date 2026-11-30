@@ -9,9 +9,10 @@
 //! tables are already resolved by the time they are emitted.
 //!
 //! - [`pdf`] writes a valid, viewable PDF. Fills and strokes become path
-//!   operators; glyph runs become selectable text in a standard base-14 font
-//!   (the document font is not embedded); images are drawn as placeholders;
-//!   gradients are approximated by a representative color. See `docs/TODO.md`.
+//!   operators; glyph runs become selectable text in the embedded layout font
+//!   (base-14 fallback when the provider has no font file); images are
+//!   embedded as XObjects; gradients are approximated by a representative
+//!   color. See `docs/TODO.md`.
 //! - [`svg`] writes an SVG document. Fills and strokes become `<path>`, glyph
 //!   runs become `<text>`, pictures become `<image>` (or a placeholder), and
 //!   gradients become `<linearGradient>`/`<radialGradient>` definitions.
@@ -96,6 +97,58 @@ mod tests {
             .windows(32)
             .any(|w| w.ends_with(b" Tm") && window_has(w, b"1 0 0 1 "));
         assert!(!mirrored_tm, "no text matrix should keep the page's flip");
+    }
+
+    #[test]
+    fn pdf_embeds_the_layout_font() {
+        let doc = sample_doc();
+        let fonts = SystemFontProvider::new().unwrap();
+        let bytes = export_pdf_bytes(&doc, &PdfOptions::default(), &fonts).unwrap();
+        assert!(
+            find(&bytes, b"/Subtype /Type0"),
+            "text should use an embedded composite font"
+        );
+        assert!(
+            find(&bytes, b"/Encoding /Identity-H"),
+            "the composite font shows raw glyph ids"
+        );
+        assert!(
+            find(&bytes, b"/FontFile2"),
+            "the font program should be embedded"
+        );
+        assert!(
+            find(&bytes, b"/ToUnicode"),
+            "extracted text needs a ToUnicode map"
+        );
+        assert!(
+            find(&bytes, b"/E0"),
+            "glyph runs should select the embedded font resource"
+        );
+    }
+
+    #[test]
+    fn pdf_typographic_characters_are_not_question_marks() {
+        let mut doc = Document::new(PageSize::Letter, PageOrientation::Portrait);
+        let page = doc.page_mut(0).unwrap();
+        let text = Shape::text_frame_with_text(
+            Rect::new(72.0, 100.0, 400.0, 40.0),
+            "Don\u{2019}t \u{2014} \u{201C}curly\u{201D}\u{2026}",
+        );
+        page.add_shape(text);
+
+        let fonts = SystemFontProvider::new().unwrap();
+        let bytes = export_pdf_bytes(&doc, &PdfOptions::default(), &fonts).unwrap();
+        // With the layout font embedded, glyphs are shown as two-byte glyph
+        // ids; the old WinAnsi path replaced each of these characters with a
+        // literal "(?)" show string.
+        assert!(
+            !find(&bytes, b"(?)"),
+            "no character should fall back to a question mark"
+        );
+        assert!(
+            find(&bytes, b"/Subtype /Type0"),
+            "the text should be drawn with the embedded font"
+        );
     }
 
     #[test]
