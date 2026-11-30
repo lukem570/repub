@@ -27,7 +27,7 @@ use crate::primitive::{
 
 /// Font bytes bundled for WordArt glyph-outline extraction when no installed
 /// face is found.
-static FALLBACK_FONT: &[u8] = include_bytes!("../../../assets/fonts/fallback.ttf");
+static FALLBACK_FONT: &[u8] = include_bytes!("../../../assets/fonts/selawk.ttf");
 
 /// Compose page `page` of `doc` into a fresh [`Scene`], resolving scheme
 /// colors against [`ColorScheme::OFFICE`].
@@ -284,7 +284,8 @@ fn position_run_glyphs(
                 ch: g.char,
                 glyph_id: 0,
                 x: col_x + run.x + g.x,
-                y: baseline,
+                // Superscripts rise above the baseline, subscripts sink below
+                y: baseline - run.rise,
                 advance: g.advance,
             })
             .collect();

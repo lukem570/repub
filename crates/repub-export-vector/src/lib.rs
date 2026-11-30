@@ -110,7 +110,7 @@ mod tests {
                 "Arial",
                 400,
                 false,
-                include_bytes!("../../../assets/fonts/fallback.ttf").to_vec(),
+                include_bytes!("../../../assets/fonts/selawk.ttf").to_vec(),
             )
             .unwrap();
         fonts

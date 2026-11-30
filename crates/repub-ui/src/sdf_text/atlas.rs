@@ -394,14 +394,14 @@ fn build() -> Atlas {
 
     // Glyphs are baked as text needs them (bundled faces too), below the solid block
     let regular = face_from(
-        std::sync::Arc::new(include_bytes!("../../assets/fonts/selawk.ttf").to_vec()),
+        std::sync::Arc::new(include_bytes!("../../../../assets/fonts/selawk.ttf").to_vec()),
         0,
         false,
         "bundled:selawk.ttf",
     )
     .expect("bundled font parses");
     let bold = face_from(
-        std::sync::Arc::new(include_bytes!("../../assets/fonts/selawkb.ttf").to_vec()),
+        std::sync::Arc::new(include_bytes!("../../../../assets/fonts/selawkb.ttf").to_vec()),
         0,
         false,
         "bundled:selawkb.ttf",

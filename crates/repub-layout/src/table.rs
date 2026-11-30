@@ -647,7 +647,7 @@ mod tests {
             Self {
                 font: Arc::new(
                     Font::from_bytes(
-                        include_bytes!("../../../assets/fonts/fallback.ttf").to_vec(),
+                        include_bytes!("../../../assets/fonts/selawk.ttf").to_vec(),
                         fontdue::FontSettings::default(),
                     )
                     .unwrap(),

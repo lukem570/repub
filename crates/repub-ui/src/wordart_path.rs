@@ -666,7 +666,7 @@ pub fn render_wordart_path_3d(
     });
 
     // Fall back to bundled Selawik
-    static BUNDLED_FONT: &[u8] = include_bytes!("../assets/fonts/selawk.ttf");
+    static BUNDLED_FONT: &[u8] = include_bytes!("../../../assets/fonts/selawk.ttf");
     let font_bytes: &[u8] = font_data.as_deref().unwrap_or_else(|| {
         if font_family.is_some() {
             log::debug!(

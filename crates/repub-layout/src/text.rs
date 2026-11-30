@@ -13,10 +13,15 @@
 //! its content, inset, columns, vertical alignment and overflow behavior come
 //! from the [`TextFrameData`].
 
+use std::sync::Arc;
+
+use repub_fonts::Font;
 use repub_geometry::Rect;
 use repub_model::shape::{ColumnSpec, Shape, ShapeKind, TextFrameData};
-use repub_model::styles::{CharacterStyle, ParagraphStyle, TextAlignment};
-use repub_model::text::{Paragraph, StyledText};
+use repub_model::styles::{
+    BaselineShift, CharacterStyle, FontStyle, LineSpacing, ParagraphStyle, TextAlignment,
+};
+use repub_model::text::{InlineElement, Paragraph, StyledText};
 
 use repub_fonts::FontProvider;
 use repub_text::{LineBreaker, COLUMN_BREAK_CHAR};
@@ -200,6 +205,8 @@ pub struct LayoutRun {
     pub width: f64,
     /// Character style
     pub style: CharacterStyle,
+    /// Baseline rise in points (superscript positive, subscript negative).
+    pub rise: f64,
     /// Individual glyphs
     pub glyphs: Vec<LayoutGlyph>,
 }
@@ -212,6 +219,7 @@ impl LayoutRun {
             x,
             width,
             style,
+            rise: 0.0,
             glyphs: Vec::new(),
         }
     }
@@ -602,6 +610,80 @@ impl ColumnBalanceOptions {
     }
 }
 
+/// One character of a paragraph measured at its own resolved style, ready
+/// for wrapping — the same item model the canvas layout engine uses, so both
+/// engines break lines in the same places.
+#[derive(Clone, Copy)]
+struct StyledItem {
+    /// The character as shown (upper-cased by caps styles).
+    ch: char,
+    /// Index into the paragraph's style table.
+    style: usize,
+    /// Drawn size in points (caps and scripts scale the style's size).
+    size: f64,
+    /// Baseline rise in points (superscript positive, subscript negative).
+    rise: f64,
+    /// Advance in points, including letter spacing and kerning.
+    advance: f64,
+    is_space: bool,
+    /// Ends the line where it stands (a line-break element or '\n').
+    hard_break: bool,
+    /// Takes part in layout but is never drawn.
+    invisible: bool,
+    /// Flows the following text to the next column.
+    column_break: bool,
+}
+
+/// Greedy word wrap: the end of the line starting at `start` that fits in
+/// `avail` points (at least one item, so long words still make progress).
+/// Spaces never overflow a line; they hang in the margin, as on the canvas.
+fn break_one(items: &[StyledItem], start: usize, avail: f64) -> usize {
+    let mut x = 0.0;
+    let mut end = start;
+    let mut last_break: Option<usize> = None; // index after a space
+    while end < items.len() {
+        let item = &items[end];
+        if item.column_break {
+            break;
+        }
+        if !item.is_space && x + item.advance > avail && end > start {
+            break;
+        }
+        x += item.advance;
+        end += 1;
+        if item.is_space {
+            last_break = Some(end);
+        }
+        if item.hard_break {
+            break;
+        }
+    }
+    // Prefer breaking after the last space when the line overflowed mid-word
+    if end > start
+        && end < items.len()
+        && !items[end - 1].hard_break
+        && !items[end].is_space
+        && !items[end].column_break
+    {
+        if let Some(b) = last_break {
+            end = b;
+        }
+    }
+    end
+}
+
+/// A line's height under a paragraph's line-spacing rule.
+fn spaced_height(single: f64, spacing: &LineSpacing) -> f64 {
+    match *spacing {
+        LineSpacing::Single => single,
+        LineSpacing::OneAndHalf => single * 1.5,
+        LineSpacing::Double => single * 2.0,
+        LineSpacing::Multiple(m) => single * m,
+        LineSpacing::Exact(pt) => pt,
+        LineSpacing::AtLeast(pt) => single.max(pt),
+    }
+}
+
 /// Text layouter for frames.
 pub struct TextLayouter<'a> {
     font_provider: &'a dyn FontProvider,
@@ -647,12 +729,14 @@ impl<'a> TextLayouter<'a> {
     /// Layout a text frame given its shape (for bounds) and its data.
     pub fn layout_frame(&self, shape: &Shape, data: &TextFrameData) -> TextFrameLayout {
         let bounds = shape.common.bounds;
-        let inset = data.inset;
+        // Per-side margins when the frame sets them, the uniform inset
+        // otherwise — the same rule the canvas uses
+        let m = data.effective_margins();
         let content_bounds = Rect::new(
-            bounds.origin.x + inset,
-            bounds.origin.y + inset,
-            bounds.width() - inset * 2.0,
-            bounds.height() - inset * 2.0,
+            bounds.origin.x + m.left,
+            bounds.origin.y + m.top,
+            bounds.width() - m.left - m.right,
+            bounds.height() - m.top - m.bottom,
         );
 
         let mut layout = TextFrameLayout::new(bounds, content_bounds);
@@ -778,59 +862,78 @@ impl<'a> TextLayouter<'a> {
         // Add space before
         *y += style.space_before;
 
-        // Layout each line
-        let text = paragraph.plain_text();
-        let mut remaining = text.as_str();
+        // Lay out line by line over the paragraph's styled items, so every
+        // character wraps and measures at its own size and face — the same
+        // item model the canvas uses
+        let (items, styles) = self.paragraph_items(paragraph);
+        let mut pos = 0;
         let mut first_line = true;
+        let mut emitted = false;
 
-        while !remaining.is_empty() {
-            // Check for column break at start of remaining text
-            if remaining.starts_with(COLUMN_BREAK_CHAR) {
-                // Move to next column
+        loop {
+            // A column-break item flows the rest to the next column
+            if items.get(pos).is_some_and(|i| i.column_break) {
+                pos += 1;
                 *col_idx += 1;
                 if *col_idx >= layout.columns.len() {
                     encountered_column_break = true;
                     break;
                 }
                 *y = 0.0;
-                remaining = &remaining[COLUMN_BREAK_CHAR.len_utf8()..];
                 continue;
             }
+            // Done — but an empty paragraph still takes up one line
+            if pos >= items.len() && emitted {
+                break;
+            }
 
-            // Get column width for current column
-            let col_width = layout.columns[*col_idx].bounds.width();
-
+            let col_bounds = layout.columns[*col_idx].bounds;
             let indent = if first_line {
                 style.first_line_indent
             } else {
                 style.left_indent
             };
+            let available = col_bounds.width() - indent - style.right_indent;
 
-            let available_width = col_width - indent - style.right_indent;
-            let (mut line, consumed, has_column_break) =
-                self.layout_line_with_breaks(remaining, available_width, para_idx, *y, indent);
+            let end = if pos < items.len() {
+                break_one(&items, pos, available)
+            } else {
+                pos
+            };
+            let (width, ascent, descent, gap) =
+                self.measure_items(&items, &styles, pos, end, &style.default_char_style);
+            let height = spaced_height(ascent + descent + gap, &style.line_spacing);
 
-            // Track column index for cross-frame flow
+            // A line that no longer fits flows to the next column
+            if *col_idx + 1 < layout.columns.len()
+                && *y > 0.0
+                && *y + height > col_bounds.height() + 0.5
+            {
+                *col_idx += 1;
+                *y = 0.0;
+                continue;
+            }
+
+            let mut line = LayoutLine::new(*y + ascent, para_idx);
+            line.ascent = ascent;
+            line.descent = descent;
+            line.height = height;
+            line.hard_break = end > pos && items[end - 1].hard_break;
             line.column_index = *col_idx;
             line.frame_index = layout.frame_index;
+            self.emit_runs(&items, &styles, pos, end, indent, &mut line);
+            // The width the alignment code sees leaves out trailing spaces
+            // (add_run accumulated the runs' full widths)
+            line.width = width;
 
-            *y += line.height;
+            *y += height;
             layout.has_content = true;
             para_layout.add_line(line.clone());
             layout.columns[*col_idx].lines.push(line);
 
-            remaining = &remaining[consumed..];
+            emitted = true;
             first_line = false;
-
-            // Handle column break within line
-            if has_column_break {
-                *col_idx += 1;
-                if *col_idx >= layout.columns.len() {
-                    encountered_column_break = true;
-                    break;
-                }
-                *y = 0.0;
-            }
+            pos = end;
         }
 
         // Mark the last line of this paragraph
@@ -869,90 +972,301 @@ impl<'a> TextLayouter<'a> {
         para_layout
     }
 
-    /// Layout a single line of text, returning (line, consumed bytes, has column break).
-    fn layout_line_with_breaks(
+    /// Flatten a paragraph into one measured item per character, each at its
+    /// own resolved style, plus the table of styles with their fonts.
+    #[allow(clippy::type_complexity)]
+    fn paragraph_items(
         &self,
-        text: &str,
-        available_width: f64,
-        para_idx: usize,
-        y: f64,
-        indent: f64,
-    ) -> (LayoutLine, usize, bool) {
-        let style = CharacterStyle::default();
+        paragraph: &Paragraph,
+    ) -> (Vec<StyledItem>, Vec<(CharacterStyle, Arc<Font>)>) {
+        let default = &paragraph.style.default_char_style;
+        let mut styles: Vec<(CharacterStyle, Arc<Font>)> = Vec::new();
+        let mut items: Vec<StyledItem> = Vec::new();
 
-        // Check for column break in text
-        let column_break_pos = text.find(COLUMN_BREAK_CHAR);
-        let text_before_break = match column_break_pos {
-            Some(pos) => &text[..pos],
-            None => text,
-        };
+        fn style_index(
+            provider: &dyn FontProvider,
+            styles: &mut Vec<(CharacterStyle, Arc<Font>)>,
+            style: &CharacterStyle,
+        ) -> usize {
+            if let Some(i) = styles.iter().position(|(s, _)| s == style) {
+                return i;
+            }
+            let font = provider.get_font_with_fallback(
+                &style.font.family,
+                style.font.weight.weight(),
+                matches!(style.font.style, FontStyle::Italic | FontStyle::Oblique),
+            );
+            styles.push((style.clone(), font));
+            styles.len() - 1
+        }
 
-        // Find the break point
-        let measure = |s: &str| {
-            let font = self.font_provider.default_font();
-            self.font_provider.measure_text(s, &font, style.font_size)
-        };
+        fn push_text(
+            provider: &dyn FontProvider,
+            text: &str,
+            style: &CharacterStyle,
+            styles: &mut Vec<(CharacterStyle, Arc<Font>)>,
+            items: &mut Vec<StyledItem>,
+        ) {
+            let s = style_index(provider, styles, style);
+            let full = style.font_size.max(0.5);
+            // Superscript/subscript: smaller, raised or lowered
+            let (size, rise) = match style.baseline_shift {
+                BaselineShift::Normal => (full, 0.0),
+                BaselineShift::Superscript => (full * 0.65, full * 0.33),
+                BaselineShift::Subscript => (full * 0.65, -full * 0.14),
+            };
+            for c in text.chars() {
+                if c == COLUMN_BREAK_CHAR {
+                    items.push(StyledItem {
+                        ch: c,
+                        style: s,
+                        size,
+                        rise: 0.0,
+                        advance: 0.0,
+                        is_space: false,
+                        hard_break: false,
+                        invisible: true,
+                        column_break: true,
+                    });
+                    continue;
+                }
+                let upper = c.to_uppercase().next().unwrap_or(c);
+                let small = style.small_caps && !style.all_caps && c.is_lowercase();
+                let shown = if style.all_caps || small { upper } else { c };
+                items.push(StyledItem {
+                    ch: shown,
+                    style: s,
+                    size: if small { size * 0.8 } else { size },
+                    rise,
+                    // Letter spacing; the glyph advance is added below
+                    advance: style.letter_spacing,
+                    is_space: c.is_whitespace(),
+                    hard_break: c == '\n',
+                    invisible: c == '\n',
+                    column_break: false,
+                });
+            }
+        }
 
-        let break_point =
-            self.line_breaker
-                .find_break_for_width(text_before_break, available_width, measure);
-
-        let (line_text, has_column_break) = match break_point {
-            Some(bp) => (&text[..bp], false),
-            None => {
-                // No line break needed, check if we stopped at column break
-                match column_break_pos {
-                    Some(pos) => (&text[..pos], true),
-                    None => (text, false),
+        for element in &paragraph.elements {
+            match element {
+                InlineElement::Text(run) => push_text(
+                    self.font_provider,
+                    &run.text,
+                    &run.style,
+                    &mut styles,
+                    &mut items,
+                ),
+                InlineElement::Link(link) => push_text(
+                    self.font_provider,
+                    &link.text,
+                    &link.style,
+                    &mut styles,
+                    &mut items,
+                ),
+                InlineElement::Field(_) => push_text(
+                    self.font_provider,
+                    "[field]",
+                    default,
+                    &mut styles,
+                    &mut items,
+                ),
+                InlineElement::Tab => {
+                    // A tab in the style of the character before it
+                    let (s, size) = items
+                        .last()
+                        .filter(|i| !i.column_break)
+                        .map(|i| (i.style, i.size))
+                        .unwrap_or_else(|| {
+                            (
+                                style_index(self.font_provider, &mut styles, default),
+                                default.font_size.max(0.5),
+                            )
+                        });
+                    items.push(StyledItem {
+                        ch: '\t',
+                        style: s,
+                        size,
+                        rise: 0.0,
+                        advance: 0.0,
+                        is_space: true,
+                        hard_break: false,
+                        invisible: true,
+                        column_break: false,
+                    });
+                }
+                InlineElement::LineBreak => {
+                    let (s, size) = items.last().map(|i| (i.style, i.size)).unwrap_or_else(|| {
+                        (
+                            style_index(self.font_provider, &mut styles, default),
+                            default.font_size.max(0.5),
+                        )
+                    });
+                    items.push(StyledItem {
+                        ch: '\n',
+                        style: s,
+                        size,
+                        rise: 0.0,
+                        advance: 0.0,
+                        is_space: false,
+                        hard_break: true,
+                        invisible: true,
+                        column_break: false,
+                    });
+                }
+                InlineElement::Image(_) => {
+                    let s = style_index(self.font_provider, &mut styles, default);
+                    items.push(StyledItem {
+                        ch: ' ',
+                        style: s,
+                        size: default.font_size.max(0.5),
+                        rise: 0.0,
+                        advance: 0.0,
+                        is_space: true,
+                        hard_break: false,
+                        invisible: true,
+                        column_break: false,
+                    });
                 }
             }
-        };
+        }
 
-        // Create the line
-        let font = self.font_provider.default_font();
-        let metrics = self.font_provider.get_metrics(&font, style.font_size);
-
-        let mut line = LayoutLine::new(y + metrics.ascent, para_idx);
-        line.ascent = metrics.ascent;
-        line.descent = metrics.descent;
-        line.height = metrics.line_height;
-        line.hard_break = line_text.ends_with('\n');
-
-        // Create run for the line (strip column break char if present)
-        let display_text = line_text.replace(COLUMN_BREAK_CHAR, "");
-        let width =
-            self.font_provider
-                .measure_text(display_text.trim_end(), &font, style.font_size);
-        let glyphs = self.position_glyphs(&display_text, &font, style.font_size);
-        let mut run = LayoutRun::new(display_text, indent, width, style);
-        run.glyphs = glyphs;
-        line.add_run(run);
-
-        let consumed = if has_column_break {
-            line_text.len() + COLUMN_BREAK_CHAR.len_utf8()
-        } else {
-            match break_point {
-                Some(bp) => bp,
-                None => text.len(),
+        // Advances, with kerning between characters of the same font and size
+        for i in 0..items.len() {
+            if items[i].hard_break || items[i].column_break {
+                items[i].advance = 0.0;
+                continue;
             }
-        };
+            let (_, font) = &styles[items[i].style];
+            let size = items[i].size;
+            let tab = items[i].ch == '\t';
+            let advance_of = |c: char| {
+                // A glyph the font lacks takes half an em, as on the canvas
+                if font.lookup_glyph_index(c) == 0 {
+                    size * 0.5
+                } else {
+                    self.font_provider.measure_char(c, font, size).advance
+                }
+            };
+            let mut advance = if tab {
+                advance_of(' ') * 4.0
+            } else {
+                advance_of(items[i].ch)
+            };
+            if let Some(next) = items.get(i + 1) {
+                let (_, next_font) = &styles[next.style];
+                if !tab && Arc::ptr_eq(font, next_font) && next.size == size {
+                    advance += self
+                        .font_provider
+                        .get_kerning(font, items[i].ch, next.ch, size);
+                }
+            }
+            // A tab carries no letter spacing
+            items[i].advance = if tab {
+                advance
+            } else {
+                items[i].advance + advance
+            };
+        }
 
-        (line, consumed, has_column_break)
+        (items, styles)
     }
 
-    /// Layout a single line of text (backward compatibility).
-    #[allow(dead_code)]
-    fn layout_line(
+    /// Width (without trailing spaces), ascent, descent and line gap of the
+    /// items `start..end`. An empty range measures the paragraph's default
+    /// style, so a blank line still takes up a line's height.
+    fn measure_items(
         &self,
-        text: &str,
-        available_width: f64,
-        para_idx: usize,
-        y: f64,
+        items: &[StyledItem],
+        styles: &[(CharacterStyle, Arc<Font>)],
+        start: usize,
+        end: usize,
+        default: &CharacterStyle,
+    ) -> (f64, f64, f64, f64) {
+        let (mut ascent, mut descent, mut gap) = (0.0f64, 0.0f64, 0.0f64);
+        for item in &items[start..end] {
+            let (_, font) = &styles[item.style];
+            let m = self.font_provider.get_metrics(font, item.size);
+            ascent = ascent.max(m.ascent + item.rise);
+            descent = descent.max(m.descent - item.rise);
+            gap = gap.max(m.line_height - m.ascent - m.descent);
+        }
+        if start == end {
+            let font = self.font_provider.get_font_with_fallback(
+                &default.font.family,
+                default.font.weight.weight(),
+                matches!(default.font.style, FontStyle::Italic | FontStyle::Oblique),
+            );
+            let m = self
+                .font_provider
+                .get_metrics(&font, default.font_size.max(0.5));
+            ascent = m.ascent;
+            descent = m.descent;
+            gap = m.line_height - m.ascent - m.descent;
+        }
+        // Trailing spaces don't count toward the width (alignment)
+        let mut trimmed = end;
+        while trimmed > start && items[trimmed - 1].is_space {
+            trimmed -= 1;
+        }
+        let width = items[start..trimmed].iter().map(|i| i.advance).sum();
+        (width, ascent, descent, gap)
+    }
+
+    /// Build the line's runs from the items `start..end`: consecutive visible
+    /// items sharing a style, size and rise become one run, glyphs positioned
+    /// by their own advances.
+    fn emit_runs(
+        &self,
+        items: &[StyledItem],
+        styles: &[(CharacterStyle, Arc<Font>)],
+        start: usize,
+        end: usize,
         indent: f64,
-    ) -> (LayoutLine, usize) {
-        let (line, consumed, _) =
-            self.layout_line_with_breaks(text, available_width, para_idx, y, indent);
-        (line, consumed)
+        line: &mut LayoutLine,
+    ) {
+        let mut x = 0.0;
+        let mut i = start;
+        while i < end {
+            if items[i].invisible {
+                x += items[i].advance;
+                i += 1;
+                continue;
+            }
+            let head = items[i];
+            let run_x = x;
+            let mut text = String::new();
+            let mut glyphs = Vec::new();
+            let mut gx = 0.0;
+            while i < end {
+                let it = &items[i];
+                if it.invisible
+                    || it.style != head.style
+                    || it.size != head.size
+                    || it.rise != head.rise
+                {
+                    break;
+                }
+                glyphs.push(LayoutGlyph {
+                    char: it.ch,
+                    x: gx,
+                    advance: it.advance,
+                    font_size: it.size,
+                    text_index: text.len(),
+                });
+                text.push(it.ch);
+                gx += it.advance;
+                x += it.advance;
+                i += 1;
+            }
+            let mut style = styles[head.style].0.clone();
+            // Scripts and small caps draw at their reduced size
+            style.font_size = head.size;
+            let mut run = LayoutRun::new(text, indent + run_x, gx, style);
+            run.rise = head.rise;
+            run.glyphs = glyphs;
+            line.add_run(run);
+        }
     }
 
     /// Balance columns by redistributing lines to achieve similar heights.
@@ -1462,7 +1776,7 @@ mod tests {
         fn default_font(&self) -> Arc<Font> {
             Arc::new(
                 Font::from_bytes(
-                    include_bytes!("../../../assets/fonts/fallback.ttf").to_vec(),
+                    include_bytes!("../../../assets/fonts/selawk.ttf").to_vec(),
                     fontdue::FontSettings::default(),
                 )
                 .unwrap(),

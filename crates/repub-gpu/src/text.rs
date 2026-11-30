@@ -25,7 +25,7 @@ use crate::paint::color_fn;
 use crate::tessellation::{self, Tessellation};
 
 /// The bundled fallback font, compiled into the binary.
-const FALLBACK_FONT: &[u8] = include_bytes!("../../../assets/fonts/fallback.ttf");
+const FALLBACK_FONT: &[u8] = include_bytes!("../../../assets/fonts/selawk.ttf");
 
 /// A loaded font face's raw bytes plus the collection index to parse.
 struct LoadedFace {

@@ -20,7 +20,7 @@ use crate::glyph_cache::{CachedGlyph, GlyphCache, GlyphKey};
 use crate::paint::convert_color;
 
 /// The bundled fallback font, compiled into the binary.
-const FALLBACK_FONT: &[u8] = include_bytes!("../../../assets/fonts/fallback.ttf");
+const FALLBACK_FONT: &[u8] = include_bytes!("../../../assets/fonts/selawk.ttf");
 
 /// Resolves and rasterizes glyph runs, caching loaded fonts and glyph bitmaps.
 pub struct GlyphRenderer {

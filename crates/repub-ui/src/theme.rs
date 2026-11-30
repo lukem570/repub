@@ -314,14 +314,17 @@ fn install_fonts(ctx: &egui::Context) {
 
     let mut defs = FontDefinitions::default();
     let faces = [
-        ("selawik", &include_bytes!("../assets/fonts/selawk.ttf")[..]),
+        (
+            "selawik",
+            &include_bytes!("../../../assets/fonts/selawk.ttf")[..],
+        ),
         (
             fonts::SEMIBOLD,
-            &include_bytes!("../assets/fonts/selawksb.ttf")[..],
+            &include_bytes!("../../../assets/fonts/selawksb.ttf")[..],
         ),
         (
             fonts::BOLD,
-            &include_bytes!("../assets/fonts/selawkb.ttf")[..],
+            &include_bytes!("../../../assets/fonts/selawkb.ttf")[..],
         ),
     ];
     for (name, bytes) in faces {

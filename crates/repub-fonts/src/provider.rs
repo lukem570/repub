@@ -1,85 +1,19 @@
 //! Font loading, metrics, and the [`FontProvider`] trait.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use fontdue::{Font, FontSettings};
 
 use crate::error::{FontError, FontResult};
 
-/// Common kerning pairs and their adjustments (in em units).
-/// These are scaled by font size when applied.
-static COMMON_KERNING_PAIRS: &[((char, char), f64)] = &[
-    // Capital letters with lowercase vowels
-    (('A', 'v'), -0.05),
-    (('A', 'w'), -0.03),
-    (('A', 'y'), -0.05),
-    (('A', 'V'), -0.08),
-    (('A', 'W'), -0.05),
-    (('A', 'Y'), -0.08),
-    (('A', 'T'), -0.08),
-    // T combinations
-    (('T', 'a'), -0.08),
-    (('T', 'e'), -0.08),
-    (('T', 'i'), -0.03),
-    (('T', 'o'), -0.08),
-    (('T', 'u'), -0.05),
-    (('T', 'y'), -0.03),
-    (('T', 'A'), -0.08),
-    // V combinations
-    (('V', 'a'), -0.08),
-    (('V', 'e'), -0.08),
-    (('V', 'i'), -0.03),
-    (('V', 'o'), -0.08),
-    (('V', 'u'), -0.05),
-    (('V', 'A'), -0.08),
-    // W combinations
-    (('W', 'a'), -0.05),
-    (('W', 'e'), -0.03),
-    (('W', 'i'), -0.02),
-    (('W', 'o'), -0.03),
-    (('W', 'A'), -0.05),
-    // Y combinations
-    (('Y', 'a'), -0.08),
-    (('Y', 'e'), -0.08),
-    (('Y', 'i'), -0.03),
-    (('Y', 'o'), -0.08),
-    (('Y', 'u'), -0.05),
-    (('Y', 'A'), -0.08),
-    // F combinations
-    (('F', 'a'), -0.05),
-    (('F', 'e'), -0.03),
-    (('F', 'o'), -0.05),
-    // P combinations
-    (('P', 'a'), -0.05),
-    (('P', 'e'), -0.03),
-    (('P', 'o'), -0.05),
-    (('P', 'A'), -0.08),
-    // L combinations
-    (('L', 'T'), -0.08),
-    (('L', 'V'), -0.08),
-    (('L', 'W'), -0.05),
-    (('L', 'Y'), -0.08),
-    // r combinations
-    (('r', 'a'), -0.02),
-    (('r', 'e'), -0.02),
-    (('r', 'o'), -0.02),
-    (('r', '.'), -0.05),
-    (('r', ','), -0.05),
-    // f combinations
-    (('f', 'f'), -0.02),
-    (('f', 'i'), -0.02),
-    (('f', 'l'), -0.02),
-    (('f', '.'), -0.05),
-    (('f', ','), -0.05),
-    // Punctuation
-    (('.', '"'), -0.08),
-    (('.', '\''), -0.08),
-    ((',', '"'), -0.08),
-    ((',', '\''), -0.08),
-    (('"', 'A'), -0.05),
-    (('\'', 'A'), -0.05),
-];
+/// The bundled regular face (Selawik), the same file the canvas renders with.
+const BUNDLED_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/selawk.ttf");
+/// The bundled bold face (Selawik Bold).
+const BUNDLED_BOLD: &[u8] = include_bytes!("../../../assets/fonts/selawkb.ttf");
+
+/// Weights from this up use the bold face, as the canvas does.
+const BOLD_WEIGHT: u16 = 600;
 
 /// Font metrics for a specific font and size.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -228,10 +162,12 @@ pub trait FontProvider: Send + Sync {
         FontMetrics::from_font(font, size)
     }
 
-    /// Get kerning between two characters.
-    /// Uses a built-in table of common kerning pairs.
-    fn get_kerning(&self, _font: &Font, left: char, right: char, size: f64) -> f64 {
-        get_kerning_adjustment(left, right, size)
+    /// Kerning between two characters, from the font's own kern table — the
+    /// same source the canvas renderer uses, so measured and drawn text agree.
+    fn get_kerning(&self, font: &Font, left: char, right: char, size: f64) -> f64 {
+        font.horizontal_kern(left, right, size as f32)
+            .map(f64::from)
+            .unwrap_or(0.0)
     }
 
     /// The raw bytes of the font file that [`get_font_with_fallback`] would
@@ -243,17 +179,6 @@ pub trait FontProvider: Send + Sync {
     fn font_file(&self, _family: &str, _weight: u16, _italic: bool) -> Option<Arc<Vec<u8>>> {
         None
     }
-}
-
-/// Get kerning adjustment from the built-in kerning table.
-/// Returns the kerning adjustment in points for the given font size.
-pub fn get_kerning_adjustment(left: char, right: char, size: f64) -> f64 {
-    for &((l, r), adjustment) in COMMON_KERNING_PAIRS {
-        if l == left && r == right {
-            return adjustment * size;
-        }
-    }
-    0.0
 }
 
 /// A font with its identifying information.
@@ -332,26 +257,38 @@ pub struct SystemFontProvider {
     data: HashMap<String, Arc<Vec<u8>>>,
     /// Font family to weights/styles mapping for smart matching
     font_families: HashMap<String, Vec<(u16, bool)>>,
-    /// Default font
+    /// Installed faces resolved through the registry, by (family, bold,
+    /// italic) — the same key the canvas atlas caches faces under. `None`
+    /// remembers a failed lookup.
+    #[allow(clippy::type_complexity)]
+    installed: RwLock<HashMap<(String, bool, bool), Option<(Arc<Font>, Arc<Vec<u8>>)>>>,
+    /// The bundled regular face (Selawik), the final fallback
     default: Arc<Font>,
-    /// Raw bytes behind the default font, when they are embeddable
-    default_data: Option<Arc<Vec<u8>>>,
-    /// Fallback font chain
+    /// Raw bytes behind the bundled regular face
+    default_data: Arc<Vec<u8>>,
+    /// The bundled bold face (Selawik Bold)
+    bold: Arc<Font>,
+    /// Raw bytes behind the bundled bold face
+    bold_data: Arc<Vec<u8>>,
+    /// Fallback font chain (consulted for explicitly loaded fonts)
     fallback_fonts: Vec<String>,
 }
 
 impl SystemFontProvider {
     /// Create a new system font provider.
     pub fn new() -> FontResult<Self> {
-        // Create a default font (built-in)
-        let (default, default_data) = Self::create_default_font()?;
+        let (default, default_data) = Self::bundled_face(BUNDLED_REGULAR)?;
+        let (bold, bold_data) = Self::bundled_face(BUNDLED_BOLD)?;
 
         Ok(Self {
             fonts: HashMap::new(),
             data: HashMap::new(),
             font_families: HashMap::new(),
+            installed: RwLock::new(HashMap::new()),
             default,
             default_data,
+            bold,
+            bold_data,
             fallback_fonts: DEFAULT_FALLBACK_FONTS
                 .iter()
                 .map(|s| s.to_string())
@@ -361,16 +298,9 @@ impl SystemFontProvider {
 
     /// Create a new system font provider with custom fallbacks.
     pub fn with_fallbacks(fallbacks: Vec<String>) -> FontResult<Self> {
-        let (default, default_data) = Self::create_default_font()?;
-
-        Ok(Self {
-            fonts: HashMap::new(),
-            data: HashMap::new(),
-            font_families: HashMap::new(),
-            default,
-            default_data,
-            fallback_fonts: fallbacks,
-        })
+        let mut provider = Self::new()?;
+        provider.fallback_fonts = fallbacks;
+        Ok(provider)
     }
 
     /// Set the fallback font chain.
@@ -378,60 +308,51 @@ impl SystemFontProvider {
         self.fallback_fonts = fallbacks;
     }
 
-    /// Create the default font, with its raw file bytes when embeddable.
-    fn create_default_font() -> FontResult<(Arc<Font>, Option<Arc<Vec<u8>>>)> {
-        // Use fontdue's built-in font for now
-        // In a real implementation, we'd load a system font
-        let _settings = FontSettings::default();
-
-        // Try to load a basic sans-serif font
-        // For now, we embed a minimal font or use system fonts
-        #[cfg(target_os = "macos")]
-        {
-            // Try to load system font on macOS
-            if let Some(found) = Self::try_load_system_font() {
-                return Ok(found);
-            }
-        }
-
-        // Fallback to a minimal embedded font
-        let (font, data) = Self::create_fallback_font()?;
-        Ok((font, Some(data)))
-    }
-
-    #[cfg(target_os = "macos")]
-    fn try_load_system_font() -> Option<(Arc<Font>, Option<Arc<Vec<u8>>>)> {
-        use std::fs;
-
-        // Try common macOS font paths
-        let paths = [
-            "/System/Library/Fonts/Helvetica.ttc",
-            "/System/Library/Fonts/SFNSText.ttf",
-            "/Library/Fonts/Arial.ttf",
-        ];
-
-        for path in &paths {
-            if let Ok(data) = fs::read(path) {
-                if let Ok(font) = Font::from_bytes(data.as_slice(), FontSettings::default()) {
-                    // A .ttc collection cannot be embedded as a single
-                    // TrueType font file, so exporters get no bytes for it.
-                    let embeddable = ttf_parser::fonts_in_collection(&data).is_none();
-                    return Some((Arc::new(font), embeddable.then(|| Arc::new(data))));
-                }
-            }
-        }
-
-        None
-    }
-
-    /// The bundled font, used when the system has none to offer (a bare Linux install, the
-    /// browser).
-    fn create_fallback_font() -> FontResult<(Arc<Font>, Arc<Vec<u8>>)> {
-        const FALLBACK_FONT: &[u8] = include_bytes!("../../../assets/fonts/fallback.ttf");
-        let font = Font::from_bytes(FALLBACK_FONT, FontSettings::default())
+    /// Parse a bundled face, keeping its bytes for export embedding.
+    fn bundled_face(bytes: &'static [u8]) -> FontResult<(Arc<Font>, Arc<Vec<u8>>)> {
+        let font = Font::from_bytes(bytes, FontSettings::default())
             .map(Arc::new)
             .map_err(|e| FontError::InvalidFont(e.to_string()))?;
-        Ok((font, Arc::new(FALLBACK_FONT.to_vec())))
+        Ok((font, Arc::new(bytes.to_vec())))
+    }
+
+    /// The installed face for a request, resolved through the font registry
+    /// exactly as the canvas does: the closest face of the requested family,
+    /// or nothing — never a different family.
+    fn installed(
+        &self,
+        family: &str,
+        weight: u16,
+        italic: bool,
+    ) -> Option<(Arc<Font>, Arc<Vec<u8>>)> {
+        let key = (family.trim().to_lowercase(), weight >= BOLD_WEIGHT, italic);
+        if let Some(cached) = self.installed.read().ok()?.get(&key) {
+            return cached.clone();
+        }
+        let loaded = (|| {
+            let file = crate::registry::registry().find(&key.0, key.1, key.2)?;
+            let data = std::fs::read(&file.path).ok()?;
+            let settings = FontSettings {
+                collection_index: file.index,
+                ..FontSettings::default()
+            };
+            let font = Font::from_bytes(data.as_slice(), settings).ok()?;
+            Some((Arc::new(font), Arc::new(data)))
+        })();
+        if let Ok(mut cache) = self.installed.write() {
+            cache.insert(key, loaded.clone());
+        }
+        loaded
+    }
+
+    /// The bundled face for a weight: Selawik, bold from `BOLD_WEIGHT` up —
+    /// the same fallback the canvas atlas uses for families it can't find.
+    fn bundled_for(&self, weight: u16) -> (&Arc<Font>, &Arc<Vec<u8>>) {
+        if weight >= BOLD_WEIGHT {
+            (&self.bold, &self.bold_data)
+        } else {
+            (&self.default, &self.default_data)
+        }
     }
 
     /// Load a font from bytes.
@@ -501,37 +422,43 @@ impl SystemFontProvider {
 
 impl Default for SystemFontProvider {
     fn default() -> Self {
-        Self::new().unwrap_or_else(|_| {
-            // Create with no default font - will panic on use
-            const FALLBACK_FONT: &[u8] = include_bytes!("../../../assets/fonts/fallback.ttf");
-            Self {
-                fonts: HashMap::new(),
-                data: HashMap::new(),
-                font_families: HashMap::new(),
-                default: Arc::new(
-                    Font::from_bytes(FALLBACK_FONT, FontSettings::default())
-                        .expect("Failed to load fallback font"),
-                ),
-                default_data: Some(Arc::new(FALLBACK_FONT.to_vec())),
-                fallback_fonts: DEFAULT_FALLBACK_FONTS
-                    .iter()
-                    .map(|s| s.to_string())
-                    .collect(),
-            }
-        })
+        Self::new().expect("the bundled fonts parse")
     }
 }
 
 impl FontProvider for SystemFontProvider {
     fn get_font(&self, family: &str, weight: u16, italic: bool) -> Option<Arc<Font>> {
-        // First try exact match
+        // Explicitly loaded fonts first: exact match, then closest variant
         let key = Self::font_key(family, weight, italic);
         if let Some(font) = self.fonts.get(&key) {
             return Some(font.clone());
         }
+        if let Some(font) = self.find_closest_match(family, weight, italic) {
+            return Some(font);
+        }
 
-        // Try to find closest match within the same family
-        self.find_closest_match(family, weight, italic)
+        // Then the installed fonts, as the canvas resolves them
+        self.installed(family, weight, italic).map(|(font, _)| font)
+    }
+
+    /// The same resolution the canvas atlas uses: the requested family
+    /// (loaded or installed), else the bundled face for the weight. The
+    /// fallback chain only consults explicitly loaded fonts, so a family the
+    /// canvas shows in the bundled face never measures as something else.
+    fn get_font_with_fallback(&self, family: &str, weight: u16, italic: bool) -> Arc<Font> {
+        if let Some(font) = self.get_font(family, weight, italic) {
+            return font;
+        }
+        for fam in &self.fallback_fonts {
+            let key = Self::font_key(fam, weight, italic);
+            if let Some(font) = self.fonts.get(&key) {
+                return font.clone();
+            }
+            if let Some(font) = self.find_closest_match(fam, weight, italic) {
+                return font;
+            }
+        }
+        self.bundled_for(weight).0.clone()
     }
 
     fn default_font(&self) -> Arc<Font> {
@@ -543,11 +470,26 @@ impl FontProvider for SystemFontProvider {
     }
 
     fn font_file(&self, family: &str, weight: u16, italic: bool) -> Option<Arc<Vec<u8>>> {
-        // Mirror get_font_with_fallback: the requested family first, then each
-        // fallback family, finally the default font's own bytes.
-        let families =
-            std::iter::once(family).chain(self.fallback_fonts.iter().map(String::as_str));
-        for fam in families {
+        // Mirror get_font_with_fallback exactly, so the embedded file is
+        // always the face the layout was measured with.
+        let key = Self::font_key(family, weight, italic);
+        if let Some(data) = self.data.get(&key) {
+            return Some(data.clone());
+        }
+        if let Some(close) = self.find_closest_key(family, weight, italic) {
+            if let Some(data) = self.data.get(&close) {
+                return Some(data.clone());
+            }
+        }
+        if let Some((_, data)) = self.installed(family, weight, italic) {
+            // A face inside a .ttc collection can't be embedded as a single
+            // font file; the layout still measures it, so no other file may
+            // stand in for it.
+            return ttf_parser::fonts_in_collection(&data)
+                .is_none()
+                .then_some(data);
+        }
+        for fam in &self.fallback_fonts {
             let key = Self::font_key(fam, weight, italic);
             if let Some(data) = self.data.get(&key) {
                 return Some(data.clone());
@@ -558,7 +500,7 @@ impl FontProvider for SystemFontProvider {
                 }
             }
         }
-        self.default_data.clone()
+        Some(self.bundled_for(weight).1.clone())
     }
 }
 
@@ -755,17 +697,19 @@ mod tests {
 
     #[test]
     fn a_default_font_exists_without_any_system_fonts() {
-        // The bundled font keeps exports working on a machine (or browser) with no fonts
-        let (font, data) = SystemFontProvider::create_fallback_font().expect("bundled font loads");
+        // The bundled fonts keep exports working on a machine (or browser) with none
+        let (font, data) = SystemFontProvider::bundled_face(BUNDLED_REGULAR).expect("regular");
         assert!(font.horizontal_line_metrics(12.0).is_some());
         assert!(!data.is_empty(), "the bundled font has embeddable bytes");
+        let (bold, _) = SystemFontProvider::bundled_face(BUNDLED_BOLD).expect("bold");
+        assert!(bold.horizontal_line_metrics(12.0).is_some());
     }
 
     #[test]
     fn font_file_resolves_like_the_font_lookup() {
         let mut provider = SystemFontProvider::default();
 
-        let real = include_bytes!("../../../assets/fonts/fallback.ttf").to_vec();
+        let real = include_bytes!("../../../assets/fonts/selawk.ttf").to_vec();
         provider
             .load_font("TestFont", 700, false, real.clone())
             .expect("font loads");
@@ -775,17 +719,42 @@ mod tests {
         assert_eq!(exact.as_slice(), real.as_slice());
         let close = provider.font_file("TestFont", 500, false).unwrap();
         assert_eq!(close.as_slice(), real.as_slice());
+    }
 
-        // Unknown families fall back to the default font's bytes, when the
-        // default has embeddable bytes at all: the macOS default may come
-        // from a .ttc collection, which has none to offer.
-        match provider.font_file("Unknown", 400, true) {
-            Some(fallback) => assert!(!fallback.is_empty()),
-            None => assert!(
-                cfg!(target_os = "macos"),
-                "only the macOS .ttc default may lack embeddable bytes"
-            ),
-        }
+    #[test]
+    fn unknown_families_fall_back_to_the_bundled_face_by_weight() {
+        let provider = SystemFontProvider::default();
+
+        // The same fallback the canvas uses: Selawik, bold from 600 up
+        let regular = provider.get_font_with_fallback("No Such Font 123", 400, false);
+        let bold = provider.get_font_with_fallback("No Such Font 123", 700, false);
+        let m_regular = regular.metrics('M', 100.0).advance_width;
+        let m_bold = bold.metrics('M', 100.0).advance_width;
+        assert!(
+            m_bold > m_regular,
+            "bold requests get the bold face ({m_bold} vs {m_regular})"
+        );
+
+        // And the embedded file is the same face the layout measured
+        let file = provider.font_file("No Such Font 123", 700, false).unwrap();
+        let parsed = Font::from_bytes(file.as_slice(), FontSettings::default()).unwrap();
+        assert_eq!(parsed.metrics('M', 100.0).advance_width, m_bold);
+    }
+
+    #[test]
+    fn kerning_comes_from_the_font_itself() {
+        let provider = SystemFontProvider::default();
+        let font = provider.default_font();
+        // Whatever the font's kern table says is what measurement applies —
+        // the same value the canvas renderer draws with.
+        let expected = font
+            .horizontal_kern('A', 'V', 12.0)
+            .map(f64::from)
+            .unwrap_or(0.0);
+        assert_eq!(provider.get_kerning(&font, 'A', 'V', 12.0), expected);
+        let width = provider.measure_text("AV", &font, 12.0);
+        let no_kern = provider.measure_text_no_kerning("AV", &font, 12.0);
+        assert!((width - (no_kern + expected)).abs() < 1e-9);
     }
 
     #[test]
@@ -831,45 +800,6 @@ mod tests {
         assert_eq!(FontWeight::Normal.as_numeric(), 400);
         assert_eq!(FontWeight::Bold.as_numeric(), 700);
         assert_eq!(FontWeight::Black.as_numeric(), 900);
-    }
-
-    #[test]
-    fn test_kerning_common_pairs() {
-        let size = 12.0;
-
-        let kern_av = get_kerning_adjustment('A', 'V', size);
-        assert!(kern_av < 0.0, "AV should have negative kerning");
-
-        let kern_ta = get_kerning_adjustment('T', 'a', size);
-        assert!(kern_ta < 0.0, "Ta should have negative kerning");
-
-        let kern_yo = get_kerning_adjustment('Y', 'o', size);
-        assert!(kern_yo < 0.0, "Yo should have negative kerning");
-    }
-
-    #[test]
-    fn test_kerning_scales_with_size() {
-        let kern_12 = get_kerning_adjustment('A', 'V', 12.0);
-        let kern_24 = get_kerning_adjustment('A', 'V', 24.0);
-
-        assert!((kern_24 - kern_12 * 2.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_kerning_unknown_pairs() {
-        let kern = get_kerning_adjustment('z', 'q', 12.0);
-        assert!((kern - 0.0).abs() < 0.001);
-    }
-
-    #[test]
-    fn test_kerning_punctuation() {
-        let size = 12.0;
-
-        let kern_period_quote = get_kerning_adjustment('.', '"', size);
-        assert!(
-            kern_period_quote < 0.0,
-            "Period-quote should have negative kerning"
-        );
     }
 
     #[test]
@@ -923,7 +853,7 @@ mod tests {
     fn test_closest_weight_matching() {
         let mut provider = SystemFontProvider::default();
 
-        let font_data = include_bytes!("../../../assets/fonts/fallback.ttf").to_vec();
+        let font_data = include_bytes!("../../../assets/fonts/selawk.ttf").to_vec();
 
         provider
             .load_font("TestFont", 400, false, font_data.clone())
@@ -943,7 +873,7 @@ mod tests {
     fn test_italic_fallback() {
         let mut provider = SystemFontProvider::default();
 
-        let font_data = include_bytes!("../../../assets/fonts/fallback.ttf").to_vec();
+        let font_data = include_bytes!("../../../assets/fonts/selawk.ttf").to_vec();
 
         provider
             .load_font("TestFont", 400, false, font_data)

@@ -1083,6 +1083,103 @@ mod frame_tests {
         }
     }
 
+    /// The exporters lay text out with `repub_layout` + `SystemFontProvider`,
+    /// the canvas with this module + the atlas. Both must break and place a
+    /// word-wrapped, mixed-size paragraph the same way, or a PDF comes out
+    /// subtly different from the screen.
+    #[test]
+    fn export_layout_matches_the_canvas_layout() {
+        use repub_fonts::SystemFontProvider;
+        use repub_layout::TextLayouter;
+        use repub_model::text::{InlineElement, TextRun};
+
+        let mut big = CharacterStyle::default();
+        big.font_size = 19.0;
+        let mut para = Paragraph::plain("The quick brown fox jumps over the lazy dog while ");
+        para.elements.push(InlineElement::Text(TextRun::styled(
+            "seventeen zebras watch quietly ",
+            big,
+        )));
+        para.elements.push(InlineElement::Text(TextRun::new(
+            "from the fence beside the meadow gate.",
+        )));
+        let text = StyledText {
+            paragraphs: vec![para],
+        };
+        let plain: Vec<char> = text.paragraphs[0].plain_text().chars().collect();
+        let shape = text_frame(240.0, 400.0, text);
+
+        bake_default_glyphs();
+        let atlas = super::super::atlas::get_or_build();
+        let canvas = layout_text_frame(&atlas, &shape);
+        let canvas_lines: Vec<String> = canvas
+            .lines
+            .iter()
+            .map(|l| {
+                plain[l.start..l.end]
+                    .iter()
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect();
+
+        let fonts = SystemFontProvider::new().unwrap();
+        let export = TextLayouter::new(&fonts)
+            .layout_shape(&shape)
+            .expect("text frame lays out");
+        let export_lines: Vec<&repub_layout::LayoutLine> =
+            export.columns.iter().flat_map(|c| &c.lines).collect();
+        let export_texts: Vec<String> = export_lines
+            .iter()
+            .map(|l| {
+                l.runs
+                    .iter()
+                    .map(|r| r.text.as_str())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect();
+
+        // Same line breaks
+        assert_eq!(
+            canvas_lines, export_texts,
+            "canvas and export break lines identically"
+        );
+
+        // Baselines land in the same places (export baselines are relative
+        // to the column, which compose offsets by the column's top)
+        let col_y = export.columns[0].bounds.y();
+        for (cl, el) in canvas.lines.iter().zip(&export_lines) {
+            assert!(
+                (f64::from(cl.baseline) - (col_y + el.baseline_y)).abs() < 0.25,
+                "baselines agree: canvas {} vs export {} on {:?}",
+                cl.baseline,
+                col_y + el.baseline_y,
+                canvas_lines
+            );
+        }
+
+        // And the lines measure the same widths (both without the trailing
+        // spaces that hang past the wrap)
+        for (cl, el) in canvas.lines.iter().zip(&export_lines) {
+            let line_chars = &plain[cl.start..cl.end];
+            let shown = line_chars
+                .iter()
+                .rposition(|c| !c.is_whitespace())
+                .map_or(0, |i| i + 1);
+            let canvas_width = f64::from(cl.xs[shown] - cl.xs[0]);
+            assert!(
+                (canvas_width - el.width).abs() < 0.25,
+                "line widths agree: canvas {} vs export {} on {:?}",
+                canvas_width,
+                el.width,
+                canvas_lines
+            );
+        }
+    }
+
     #[test]
     fn date_and_time_fields_survive_a_bad_format() {
         assert!(!formatted_now("%Y", "%B").is_empty());
