@@ -20,6 +20,8 @@ pub mod provider;
 pub mod registry;
 
 pub use error::{FontError, FontResult};
+// The parsed font type the whole FontProvider API speaks in
+pub use fontdue::Font;
 pub use provider::{
     get_kerning_adjustment, CharMetrics, EmbeddedFontProvider, FontMetrics, FontProvider,
     FontWeight, LoadedFont, SystemFontProvider, DEFAULT_FALLBACK_FONTS,

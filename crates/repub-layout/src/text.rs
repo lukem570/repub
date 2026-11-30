@@ -923,7 +923,9 @@ impl<'a> TextLayouter<'a> {
         let width =
             self.font_provider
                 .measure_text(display_text.trim_end(), &font, style.font_size);
-        let run = LayoutRun::new(display_text, indent, width, style);
+        let glyphs = self.position_glyphs(&display_text, &font, style.font_size);
+        let mut run = LayoutRun::new(display_text, indent, width, style);
+        run.glyphs = glyphs;
         line.add_run(run);
 
         let consumed = if has_column_break {
@@ -1041,6 +1043,36 @@ impl<'a> TextLayouter<'a> {
                 }
             }
         }
+    }
+
+    /// Position each character of a run from the font's own advances and
+    /// kerning, cumulatively, so consumers (the exporters, caret placement)
+    /// put every glyph where the font would. Glyph `x` is relative to the
+    /// run's start; the advances sum to `measure_text` of the same text.
+    fn position_glyphs(
+        &self,
+        text: &str,
+        font: &repub_fonts::Font,
+        font_size: f64,
+    ) -> Vec<LayoutGlyph> {
+        let chars: Vec<(usize, char)> = text.char_indices().collect();
+        let mut glyphs = Vec::with_capacity(chars.len());
+        let mut x = 0.0;
+        for (i, &(text_index, ch)) in chars.iter().enumerate() {
+            let mut advance = self.font_provider.measure_char(ch, font, font_size).advance;
+            if let Some(&(_, next)) = chars.get(i + 1) {
+                advance += self.font_provider.get_kerning(font, ch, next, font_size);
+            }
+            glyphs.push(LayoutGlyph {
+                char: ch,
+                x,
+                advance,
+                font_size,
+                text_index,
+            });
+            x += advance;
+        }
+        glyphs
     }
 
     /// Measure a single character's width.
@@ -1899,6 +1931,40 @@ mod tests {
         layouter.apply_hanging_punctuation(&mut layout);
 
         assert!(layout.columns[0].lines[0].runs[0].x < 10.0);
+    }
+
+    #[test]
+    fn runs_carry_glyphs_positioned_by_font_advances() {
+        use repub_model::shape::Shape;
+
+        let layouter = TextLayouter::new(&MockFontProvider);
+        let mut shape = Shape::text_frame(Rect::new(0.0, 0.0, 400.0, 400.0));
+        if let ShapeKind::TextFrame(data) = &mut shape.kind {
+            data.set_text("Willi");
+        }
+        let layout = layouter.layout_shape(&shape).unwrap();
+        let run = &layout.columns[0].lines[0].runs[0];
+        assert_eq!(run.glyphs.len(), 5);
+
+        // Each glyph starts where the previous one ended
+        for pair in run.glyphs.windows(2) {
+            assert!(
+                (pair[0].x + pair[0].advance - pair[1].x).abs() < 1e-6,
+                "glyphs are not laid end to end: {pair:?}"
+            );
+        }
+        // Proportional, not evenly spaced: with empty run glyphs the exporters
+        // used to spread every glyph the same distance apart
+        let w = run.glyphs[0].advance;
+        let i = run.glyphs[1].advance;
+        assert!(w > i * 1.5, "W ({w}) should be much wider than i ({i})");
+        // The advances add up to the run's measured width
+        let sum: f64 = run.glyphs.iter().map(|g| g.advance).sum();
+        assert!(
+            (sum - run.width).abs() < 0.5,
+            "advances sum to {sum}, run width is {}",
+            run.width
+        );
     }
 
     #[test]
