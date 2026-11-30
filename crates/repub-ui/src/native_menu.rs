@@ -1176,7 +1176,9 @@ mod tests {
     #[test]
     fn every_menu_item_maps_to_a_command() {
         let source = include_str!("native_menu.rs");
-        let source = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
+        // A Windows checkout may have CRLF line endings, so the marker must
+        // not span a line break; this module's attribute is its first match
+        let source = &source[..source.find("#[cfg(test)]").unwrap()];
         // rustfmt may wrap a call across lines; compare without whitespace
         let source: String = source.chars().filter(|c| !c.is_whitespace()).collect();
         let mut ids: Vec<&str> = Vec::new();
