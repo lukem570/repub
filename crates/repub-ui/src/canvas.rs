@@ -492,12 +492,8 @@ impl Canvas {
             }
         });
         let Some(pos) = press else { return };
-        let Some(target) = layout.page_at(pos) else {
-            return;
-        };
-        if target == state.current_page {
-            return;
-        }
+        // Anything of the current page under the press (a selection handle, or
+        // an object even where it overhangs the spine) keeps the page active.
         if let Some(current_rect) = layout.rect_of(state.current_page) {
             let doc_pos = self.screen_to_doc_point(current_rect, pos, state);
             if self
@@ -508,11 +504,34 @@ impl Canvas {
                 return;
             }
         }
+        // Otherwise the press activates the page owning the topmost object
+        // under it — an object dragged across the spine still belongs to the
+        // page it came from — or, over empty paper, the pressed page itself.
+        let target = self
+            .object_page_at(pos, layout, state)
+            .or_else(|| layout.page_at(pos));
+        let Some(target) = target else { return };
+        if target == state.current_page {
+            return;
+        }
         text_edit::end(state);
         state.edit_points = None;
         self.select_state.hovered_handle = None;
         self.guide_state.hovered_guide = None;
         state.set_page(target);
+    }
+
+    /// The visible page owning the topmost object under a screen position.
+    ///
+    /// Pages draw in layout order, so a later page's objects cover an earlier
+    /// page's where they overlap; testing in reverse finds the one on top.
+    fn object_page_at(&self, pos: Pos2, layout: &PageLayout, state: &AppState) -> Option<usize> {
+        let tolerance = (crate::hit_test::HIT_TOLERANCE_PX / state.zoom) as f64;
+        layout.pages.iter().rev().find_map(|&(i, page_rect)| {
+            let page = state.page_on_view(i)?;
+            let doc_pos = self.screen_to_doc_point(page_rect, pos, state);
+            crate::hit_test::object_at(page, doc_pos, tolerance).map(|_| i)
+        })
     }
 
     /// Draw a page's paper, border, grid and margin guides.
@@ -5353,6 +5372,56 @@ fn finish_fills(
 mod tests {
     use super::{halve_image, line_ending_shapes, selection_outline, stroke_path, ImageMips};
     use egui::{Pos2, Stroke, Vec2};
+
+    #[test]
+    fn a_press_finds_the_page_owning_an_object_dragged_across_the_spine() {
+        use super::{Canvas, PageLayout};
+        use crate::state::AppState;
+        use repub_model::shape::Shape;
+        use repub_model::{Document, PageOrientation, PageSize};
+
+        // Three pages: 1 and 2 form the spread. A shape owned by page 1 is
+        // dragged past the page's right edge (Letter is 612pt wide), so it
+        // sits visually on page 2.
+        let mut doc = Document::new(PageSize::Letter, PageOrientation::Portrait);
+        doc.add_page();
+        doc.add_page();
+        let shape = Shape::rectangle(repub_geometry::Rect::new(650.0, 100.0, 100.0, 50.0));
+        let id = shape.id();
+        doc.pages_mut()[1].add_shape(shape);
+
+        let mut state = AppState::new();
+        state.document = Some(doc);
+        state.two_page_spread = true;
+        state.current_page = 2;
+
+        let canvas = Canvas::new();
+        let layout = PageLayout {
+            pages: vec![
+                (
+                    1,
+                    egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(612.0, 792.0)),
+                ),
+                (
+                    2,
+                    egui::Rect::from_min_size(Pos2::new(612.0, 0.0), Vec2::new(612.0, 792.0)),
+                ),
+            ],
+        };
+
+        // A press over the shape (visually on page 2) belongs to page 1, so a
+        // click there can select the shape again.
+        assert_eq!(
+            canvas.object_page_at(Pos2::new(700.0, 125.0), &layout, &state),
+            Some(1)
+        );
+        // Empty paper hits no page owner; the pressed page itself activates.
+        assert_eq!(
+            canvas.object_page_at(Pos2::new(300.0, 300.0), &layout, &state),
+            None
+        );
+        let _ = id;
+    }
 
     #[test]
     fn rotating_a_group_turns_its_members_about_the_group_centre() {
