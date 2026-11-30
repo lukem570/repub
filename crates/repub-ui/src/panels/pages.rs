@@ -193,9 +193,54 @@ impl PagesPanel {
                         }
                     }
 
+                    // Page content in two passes, as on the canvas: every
+                    // paper first, then each page's objects clipped to the
+                    // whole row — so an element crossing the spine spans both
+                    // facing thumbnails instead of clipping at the page edge
+                    let page_rects: Vec<(usize, Rect)> = rects
+                        .iter()
+                        .map(|&(i, full)| {
+                            (
+                                i,
+                                Rect::from_min_max(
+                                    full.min,
+                                    Pos2::new(full.right(), full.bottom() - STRIP_HEIGHT),
+                                ),
+                            )
+                        })
+                        .collect();
+                    let row_pages = page_rects
+                        .iter()
+                        .map(|&(_, r)| r)
+                        .reduce(|a, b| a.union(b))
+                        .unwrap_or(row_rect);
+                    if ui.is_rect_visible(row_rect) {
+                        if let Some(doc) = state.document.as_ref() {
+                            for &(i, rect) in &page_rects {
+                                if let Some(page) = doc.pages().get(i) {
+                                    canvas.draw_thumbnail_paper(&ui.painter_at(rect), rect, page);
+                                }
+                            }
+                            for &(i, rect) in &page_rects {
+                                if let Some(page) = doc.pages().get(i) {
+                                    let master =
+                                        page.master_page.and_then(|id| doc.master_page(id));
+                                    canvas.draw_thumbnail_contents(
+                                        &ui.painter_at(row_pages),
+                                        rect,
+                                        page,
+                                        master,
+                                        i as u32 + 1,
+                                        page_count as u32,
+                                    );
+                                }
+                            }
+                        }
+                    }
+
                     for &(i, full_rect) in &rects {
-                        let (dropped_here, target) = self
-                            .page_thumbnail(ui, state, canvas, i, full_rect, spread, page_count);
+                        let (dropped_here, target) =
+                            self.page_thumbnail(ui, state, i, full_rect, spread);
                         if target.is_some() {
                             drop_at = target;
                         }
@@ -276,16 +321,13 @@ impl PagesPanel {
     /// One page thumbnail in `full_rect` (page plus number strip). Returns whether
     /// a dragged page was dropped on it and, while dragging, the drop index the
     /// pointer indicates (before this page, or after it).
-    #[allow(clippy::too_many_arguments)]
     fn page_thumbnail(
         &mut self,
         ui: &mut egui::Ui,
         state: &mut AppState,
-        canvas: &mut Canvas,
         index: usize,
         full_rect: Rect,
         spread: bool,
-        page_count: usize,
     ) -> (bool, Option<usize>) {
         let rect = Rect::from_min_max(
             full_rect.min,
@@ -342,27 +384,11 @@ impl PagesPanel {
         // Apply drag opacity
         let alpha = if is_dragging { 0.5 } else { 1.0 };
 
-        // The page as it prints, drawn by the canvas renderer and clipped to the thumbnail.
-        // Thumbnails scrolled out of view are skipped.
-        if ui.is_rect_visible(rect) {
-            if let Some(doc) = state.document.as_ref() {
-                if let Some(page) = doc.pages().get(index) {
-                    let master = page.master_page.and_then(|id| doc.master_page(id));
-                    let painter = ui.painter_at(rect);
-                    canvas.draw_page_thumbnail(
-                        &painter,
-                        rect,
-                        page,
-                        master,
-                        index as u32 + 1,
-                        page_count as u32,
-                    );
-                }
-            }
-            if is_dragging {
-                ui.painter()
-                    .rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(140));
-            }
+        // The page content is drawn by the row loop (papers first, then
+        // contents clipped to the whole row); here only the drag veil
+        if is_dragging && ui.is_rect_visible(rect) {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(140));
         }
         ui.painter().rect_stroke(
             rect,
@@ -454,6 +480,7 @@ impl PagesPanel {
             }
 
             let selected_count = state.selected_pages.len().max(1);
+            let page_count = state.page_count();
 
             if ui.button("Add Page Above").clicked() {
                 state.insert_page_at(index);
@@ -605,5 +632,75 @@ mod tests {
         assert_eq!(page_rows(3, true), vec![vec![0], vec![1, 2]]);
         assert_eq!(page_rows(4, true), vec![vec![0], vec![1, 2], vec![3]]);
         assert_eq!(page_rows(5, true), vec![vec![0], vec![1, 2], vec![3, 4]]);
+    }
+
+    #[test]
+    fn spread_thumbnails_let_elements_cross_the_spine() {
+        use egui::Color32;
+        use repub_geometry::Rect as GeomRect;
+        use repub_model::shape::Shape;
+        use repub_model::styles::Fill;
+        use repub_model::{Document, PageOrientation, PageSize};
+
+        // Three Letter pages (612pt wide); pages 1 and 2 form the spread. A
+        // red rectangle owned by page 1 overhangs the spine onto page 2.
+        let red = repub_color::Color::from_rgb8(204, 10, 10);
+        let mut doc = Document::new(PageSize::Letter, PageOrientation::Portrait);
+        doc.add_page();
+        doc.add_page();
+        let mut shape = Shape::rectangle(GeomRect::new(500.0, 200.0, 220.0, 120.0));
+        shape.fill = Fill::Solid(red);
+        doc.pages_mut()[1].add_shape(shape);
+
+        let mut state = crate::state::AppState::new();
+        state.document = Some(doc);
+        state.two_page_spread = true;
+        state.current_page = 1;
+
+        let mut canvas = crate::canvas::Canvas::new();
+        let mut panel = super::PagesPanel::new();
+
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::Vec2::new(300.0, 1200.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_pass(input, |ctx| {
+            crate::pattern_fill::set_context(ctx);
+            ctx.root_ui(|ui| panel.show(ui, &mut state, &mut canvas));
+        });
+        output.textures_delta.clear();
+        ctx.tex_manager().write().take_delta().clear();
+
+        let red32 = Color32::from_rgb(204, 10, 10);
+        let is_red = |shape: &egui::Shape| match shape {
+            egui::Shape::Path(p) => p.fill == red32,
+            egui::Shape::Rect(r) => r.fill == red32,
+            egui::Shape::Mesh(m) => m.vertices.iter().any(|v| v.color == red32),
+            _ => false,
+        };
+        let rect_shape = output
+            .shapes
+            .iter()
+            .find(|s| is_red(&s.shape))
+            .expect("the overhanging rectangle is painted");
+        let bounds = rect_shape.shape.visual_bounding_rect();
+        assert!(
+            rect_shape.clip_rect.right() >= bounds.right() - 0.5,
+            "the clip spans the facing page instead of cutting at the spine \
+             (clip {:?} vs shape {:?})",
+            rect_shape.clip_rect,
+            bounds
+        );
+        // And it genuinely overhangs: the shape is wider than what page 1
+        // alone could show (500..612 of a 612pt page)
+        let page_fraction = bounds.width() / rect_shape.clip_rect.width();
+        assert!(
+            page_fraction > 0.1,
+            "the test shape should be a visible slice of the row"
+        );
     }
 }

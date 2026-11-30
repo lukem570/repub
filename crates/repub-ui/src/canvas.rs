@@ -1073,8 +1073,35 @@ impl Canvas {
         page_number: u32,
         page_count: u32,
     ) {
-        let zoom = page_rect.width() / page.size.width.max(1.0) as f32;
+        self.draw_thumbnail_paper(painter, page_rect, page);
+        self.draw_thumbnail_contents(painter, page_rect, page, master, page_number, page_count);
+    }
+
+    /// A thumbnail's paper and background fill alone.
+    pub fn draw_thumbnail_paper(
+        &mut self,
+        painter: &egui::Painter,
+        page_rect: Rect,
+        page: &repub_model::Page,
+    ) {
         self.paint_page_background(painter, page_rect, page);
+    }
+
+    /// A thumbnail's printable contents (the master's objects, then the
+    /// page's own), with the page's top-left at `page_rect.min`. The
+    /// painter's clip decides how far overhanging objects reach — a spread
+    /// row passes a clip spanning both facing pages, so an element crossing
+    /// the spine spans them as it does on the canvas.
+    pub fn draw_thumbnail_contents(
+        &mut self,
+        painter: &egui::Painter,
+        page_rect: Rect,
+        page: &repub_model::Page,
+        master: Option<&repub_model::MasterPage>,
+        page_number: u32,
+        page_count: u32,
+    ) {
+        let zoom = page_rect.width() / page.size.width.max(1.0) as f32;
         update_text_wrap(page);
         crate::sdf_text::set_page_context(page_number.max(1), page_count.max(1));
         self.draw_master_objects(painter, page_rect.min, zoom, master);
