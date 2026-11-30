@@ -138,11 +138,12 @@ pub(crate) fn recolor(shape: Shape) -> Shape {
             p.fill = Color32::WHITE;
             Shape::Path(p)
         }
-        Shape::Mesh(mut m) => {
+        Shape::Mesh(m) => {
+            let mut m = std::sync::Arc::unwrap_or_clone(m);
             for v in &mut m.vertices {
                 v.color = Color32::from_white_alpha(v.color.a());
             }
-            Shape::Mesh(m)
+            Shape::Mesh(m.into())
         }
         other => other,
     }

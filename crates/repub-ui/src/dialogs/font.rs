@@ -265,7 +265,7 @@ pub(crate) fn family_box(ui: &mut Ui, family: &mut String) {
                 if ui.selectable_label(*family == name, &name).clicked() {
                     *family = name;
                     ui.data_mut(|d| d.remove::<String>(filter_id));
-                    ui.close_menu();
+                    ui.close();
                 }
             }
         });

@@ -8,7 +8,9 @@
 
 use std::path::{Path, PathBuf};
 
-use egui::{Align2, Color32, CursorIcon, FontId, Pos2, Rect, Rounding, Sense, Shape, Stroke, Vec2};
+use egui::{
+    Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2,
+};
 use repub_model::{PageOrientation, PageSize};
 
 use crate::app::AppAction;
@@ -177,7 +179,7 @@ impl StartScreen {
             self.close_backstage();
             return None;
         }
-        let mut screen = ctx.screen_rect();
+        let mut screen = ctx.content_rect();
         // macOS draws its own title row under the transparent title bar; keep it visible
         if cfg!(target_os = "macos") {
             screen.min.y += crate::theme::metrics::TITLE_BAR_HEIGHT;
@@ -527,7 +529,13 @@ fn blank_tile(ui: &mut egui::Ui, label: &str, aspect: f32) -> egui::Response {
     } else {
         (Color32::WHITE, colors::tile_border())
     };
-    painter.rect(tile, Rounding::ZERO, fill, Stroke::new(1.0, border));
+    painter.rect(
+        tile,
+        CornerRadius::ZERO,
+        fill,
+        Stroke::new(1.0, border),
+        egui::StrokeKind::Middle,
+    );
 
     let max = TILE_SIZE - 30.0;
     let (pw, ph) = if aspect >= 1.0 {
@@ -714,6 +722,7 @@ fn draw_folder_glyph(painter: &egui::Painter, rect: Rect) {
         body,
         1.0,
         Stroke::new(1.0, Color32::from_rgb(0xC4, 0x92, 0x28)),
+        egui::StrokeKind::Middle,
     );
 }
 

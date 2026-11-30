@@ -127,7 +127,7 @@ impl InsertTableDialog {
         let rect = response.rect;
 
         // Background
-        painter.rect_filled(rect, egui::Rounding::same(2.0), colors::bg_elevated());
+        painter.rect_filled(rect, egui::CornerRadius::from(2.0), colors::bg_elevated());
 
         // Calculate cell dimensions
         let padding = 8.0;
@@ -146,7 +146,12 @@ impl InsertTableDialog {
                     ),
                     egui::Vec2::new(cell_width, cell_height),
                 );
-                painter.rect_stroke(cell_rect, egui::Rounding::ZERO, cell_stroke);
+                painter.rect_stroke(
+                    cell_rect,
+                    egui::CornerRadius::ZERO,
+                    cell_stroke,
+                    egui::StrokeKind::Middle,
+                );
             }
         }
 

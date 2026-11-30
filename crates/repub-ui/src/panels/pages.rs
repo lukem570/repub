@@ -1,6 +1,6 @@
 //! Pages panel with drag & drop reordering, multi-select, and page previews.
 
-use egui::{Color32, Pos2, Rect, Rounding, Sense, Stroke, Vec2};
+use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::canvas::Canvas;
 use crate::state::AppState;
@@ -187,7 +187,7 @@ impl PagesPanel {
                             };
                             ui.painter().rect_filled(
                                 full_rect.expand(2.0),
-                                Rounding::ZERO,
+                                CornerRadius::ZERO,
                                 colors::accent_light().gamma_multiply(alpha),
                             );
                         }
@@ -212,8 +212,11 @@ impl PagesPanel {
                                 Pos2::new(spine, row_rect.center().y),
                                 Vec2::new(4.0, row_rect.height()),
                             );
-                            ui.painter()
-                                .rect_filled(bar, Rounding::same(2.0), colors::accent());
+                            ui.painter().rect_filled(
+                                bar,
+                                CornerRadius::from(2.0),
+                                colors::accent(),
+                            );
                         }
                     }
 
@@ -266,7 +269,7 @@ impl PagesPanel {
             let (rect, _) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width() - 24.0, 4.0), Sense::hover());
             ui.painter()
-                .rect_filled(rect, Rounding::same(2.0), colors::accent());
+                .rect_filled(rect, CornerRadius::from(2.0), colors::accent());
         });
     }
 
@@ -358,13 +361,14 @@ impl PagesPanel {
             }
             if is_dragging {
                 ui.painter()
-                    .rect_filled(rect, Rounding::ZERO, Color32::from_white_alpha(140));
+                    .rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(140));
             }
         }
         ui.painter().rect_stroke(
             rect,
-            Rounding::ZERO,
+            CornerRadius::ZERO,
             Stroke::new(1.0, border_color.gamma_multiply(alpha)),
+            egui::StrokeKind::Middle,
         );
 
         // Page number centered in the strip under the thumbnail
@@ -388,7 +392,7 @@ impl PagesPanel {
                     );
                     ui.painter().rect_filled(
                         master_badge_rect,
-                        Rounding::same(3.0),
+                        CornerRadius::from(3.0),
                         Color32::from_rgba_unmultiplied(100, 100, 200, (180.0 * alpha) as u8),
                     );
                     ui.painter().text(
@@ -453,15 +457,15 @@ impl PagesPanel {
 
             if ui.button("Add Page Above").clicked() {
                 state.insert_page_at(index);
-                ui.close_menu();
+                ui.close();
             }
             if ui.button("Add Page Below").clicked() {
                 state.insert_page_at(index + 1);
-                ui.close_menu();
+                ui.close();
             }
             if state.two_page_spread && ui.button("Insert Spread").clicked() {
                 state.insert_spread_after(index);
-                ui.close_menu();
+                ui.close();
             }
 
             ui.separator();
@@ -479,7 +483,7 @@ impl PagesPanel {
                     state.selected_pages.clone()
                 };
                 state.duplicate_pages(&pages);
-                ui.close_menu();
+                ui.close();
             }
 
             ui.separator();
@@ -498,7 +502,7 @@ impl PagesPanel {
                     .clicked()
                 {
                     state.delete_pages(&[index]);
-                    ui.close_menu();
+                    ui.close();
                 }
             } else {
                 if ui
@@ -509,14 +513,14 @@ impl PagesPanel {
                     .clicked()
                 {
                     state.delete_selected_pages();
-                    ui.close_menu();
+                    ui.close();
                 }
             }
 
             ui.separator();
             if selected_count == 1 && ui.button("Page Properties…").clicked() {
                 state.page_properties_requested = Some(index);
-                ui.close_menu();
+                ui.close();
             }
 
             // Apply Master Page returns once master pages are drawn (todo/13-usability.md 13.F5)

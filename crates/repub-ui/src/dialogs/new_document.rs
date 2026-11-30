@@ -62,11 +62,11 @@ impl NewDocumentDialog {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .frame(
-                egui::Frame::window(&ctx.style())
+                egui::Frame::window(&ctx.global_style())
                     .fill(colors::bg_window())
                     .stroke(egui::Stroke::new(1.0, colors::border_strong()))
-                    .rounding(egui::Rounding::ZERO)
-                    .inner_margin(egui::Margin::symmetric(20.0, 14.0)),
+                    .corner_radius(egui::CornerRadius::ZERO)
+                    .inner_margin(egui::Margin::symmetric(20, 14)),
             )
             .show(ctx, |ui| {
                 ui.set_width(360.0);

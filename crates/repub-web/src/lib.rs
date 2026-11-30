@@ -40,10 +40,12 @@ pub fn start(canvas_id: &str) -> Result<(), JsValue> {
         .and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok())
         .ok_or_else(|| JsValue::from_str(&format!("no canvas element with id \"{canvas_id}\"")))?;
 
-    // wgpu 22 asks WebGPU for a limit current browsers no longer recognize, so it can't create
-    // a device there; WebGL 2 works everywhere WebGPU does and beyond
+    // WebGL 2 works everywhere WebGPU does and beyond, and the canvas text
+    // pipeline is built single-sample for it (see sdf_text)
     let mut options = eframe::WebOptions::default();
-    options.wgpu_options.supported_backends = wgpu::Backends::GL;
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        setup.instance_descriptor.backends = wgpu::Backends::GL;
+    }
 
     wasm_bindgen_futures::spawn_local(async move {
         let result = eframe::WebRunner::new()

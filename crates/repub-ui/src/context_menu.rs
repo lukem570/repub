@@ -63,7 +63,7 @@ fn context_item(ui: &mut Ui, label: &str, shortcut_text: &str, enabled: bool) ->
     let response = ui.add_enabled_ui(enabled, |ui| {
         ui.set_min_width(160.0);
         ui.horizontal(|ui| {
-            let response = ui.add(egui::SelectableLabel::new(
+            let response = ui.add(egui::Button::selectable(
                 false,
                 RichText::new(label).color(text_color),
             ));
@@ -95,7 +95,7 @@ fn context_item_simple(ui: &mut Ui, label: &str, enabled: bool) -> bool {
     ui.add_enabled_ui(enabled, |ui| {
         ui.set_min_width(160.0);
         ui.horizontal(|ui| {
-            ui.add(egui::SelectableLabel::new(
+            ui.add(egui::Button::selectable(
                 false,
                 RichText::new(label).color(text_color),
             ))
@@ -115,36 +115,36 @@ pub fn canvas_context_menu(ui: &mut Ui, state: &AppState) -> Option<AppAction> {
 
     if context_item(ui, "Paste", &shortcut("V"), true) {
         action = Some(AppAction::Paste);
-        ui.close_menu();
+        ui.close();
     }
     if context_item(ui, "Paste in Place", &shortcut_shift("V"), true) {
         action = Some(AppAction::PasteInPlace);
-        ui.close_menu();
+        ui.close();
     }
 
     ui.separator();
 
     if context_item(ui, "Select All", &shortcut("A"), state.has_document()) {
         action = Some(AppAction::SelectAll);
-        ui.close_menu();
+        ui.close();
     }
 
     ui.separator();
 
     if context_item(ui, "Zoom to Fit", &shortcut("0"), true) {
         action = Some(AppAction::ZoomFit);
-        ui.close_menu();
+        ui.close();
     }
     if context_item(ui, "Actual Size", &shortcut("1"), true) {
         action = Some(AppAction::ZoomActual);
-        ui.close_menu();
+        ui.close();
     }
 
     ui.separator();
 
     if context_item_simple(ui, "Page Properties...", state.has_document()) {
         action = Some(AppAction::ShowPageProperties);
-        ui.close_menu();
+        ui.close();
     }
 
     action
@@ -165,7 +165,7 @@ pub fn object_context_menu(ui: &mut Ui, state: &AppState) -> Option<AppAction> {
     let editable_text = matches!(selected[..], [o] if matches!(o.kind, ShapeKind::TextFrame(_) | ShapeKind::Table(_)));
     if context_item(ui, "Edit Text", "", editable_text) {
         action = Some(AppAction::EditText);
-        ui.close_menu();
+        ui.close();
     }
     if context_item(
         ui,
@@ -174,7 +174,7 @@ pub fn object_context_menu(ui: &mut Ui, state: &AppState) -> Option<AppAction> {
         matches!(selected[..], [o] if matches!(o.kind, ShapeKind::Picture(_))),
     ) {
         action = Some(AppAction::ChangePicture);
-        ui.close_menu();
+        ui.close();
     }
     if matches!(selected[..], [o] if matches!(o.kind, ShapeKind::Table(_))) {
         use crate::app::TableEdit;
@@ -187,7 +187,7 @@ pub fn object_context_menu(ui: &mut Ui, state: &AppState) -> Option<AppAction> {
             ] {
                 if context_item(ui, op.label(), "", op.enabled(state)) {
                     action = Some(AppAction::TableEdit(op));
-                    ui.close_menu();
+                    ui.close();
                 }
             }
         });
@@ -199,7 +199,7 @@ pub fn object_context_menu(ui: &mut Ui, state: &AppState) -> Option<AppAction> {
             ] {
                 if context_item(ui, op.label(), "", op.enabled(state)) {
                     action = Some(AppAction::TableEdit(op));
-                    ui.close_menu();
+                    ui.close();
                 }
             }
         });
@@ -208,19 +208,19 @@ pub fn object_context_menu(ui: &mut Ui, state: &AppState) -> Option<AppAction> {
 
     if context_item(ui, "Cut", &shortcut("X"), has_selection) {
         action = Some(AppAction::Cut);
-        ui.close_menu();
+        ui.close();
     }
     if context_item(ui, "Copy", &shortcut("C"), has_selection) {
         action = Some(AppAction::Copy);
-        ui.close_menu();
+        ui.close();
     }
     if context_item(ui, "Paste", &shortcut("V"), true) {
         action = Some(AppAction::Paste);
-        ui.close_menu();
+        ui.close();
     }
     if context_item(ui, "Duplicate", &shortcut("D"), has_selection) {
         action = Some(AppAction::Duplicate);
-        ui.close_menu();
+        ui.close();
     }
 
     ui.separator();
@@ -228,7 +228,7 @@ pub fn object_context_menu(ui: &mut Ui, state: &AppState) -> Option<AppAction> {
     let delete_key = if is_macos() { "⌫" } else { "Del" };
     if context_item(ui, "Delete", delete_key, has_selection) {
         action = Some(AppAction::Delete);
-        ui.close_menu();
+        ui.close();
     }
 
     ui.separator();
@@ -239,19 +239,19 @@ pub fn object_context_menu(ui: &mut Ui, state: &AppState) -> Option<AppAction> {
 
         if context_item(ui, "Bring to Front", &shortcut_shift("]"), has_selection) {
             action = Some(AppAction::BringToFront);
-            ui.close_menu();
+            ui.close();
         }
         if context_item(ui, "Bring Forward", &shortcut("]"), has_selection) {
             action = Some(AppAction::BringForward);
-            ui.close_menu();
+            ui.close();
         }
         if context_item(ui, "Send Backward", &shortcut("["), has_selection) {
             action = Some(AppAction::SendBackward);
-            ui.close_menu();
+            ui.close();
         }
         if context_item(ui, "Send to Back", &shortcut_shift("["), has_selection) {
             action = Some(AppAction::SendToBack);
-            ui.close_menu();
+            ui.close();
         }
     });
     ui.separator();
@@ -261,44 +261,44 @@ pub fn object_context_menu(ui: &mut Ui, state: &AppState) -> Option<AppAction> {
         .any(|o| matches!(o.kind, repub_model::shape::ShapeKind::Group(_)));
     if context_item(ui, "Group", &shortcut("G"), multi_selection) {
         action = Some(AppAction::Group);
-        ui.close_menu();
+        ui.close();
     }
     if context_item(ui, "Ungroup", &shortcut_shift("G"), is_group) {
         action = Some(AppAction::Ungroup);
-        ui.close_menu();
+        ui.close();
     }
     ui.separator();
     if crate::text_format::has_target(state) {
         if context_item(ui, "Font…", "", true) {
             action = Some(AppAction::ShowFontDialog);
-            ui.close_menu();
+            ui.close();
         }
         if context_item(ui, "Paragraph…", "", true) {
             action = Some(AppAction::ShowParagraphDialog);
-            ui.close_menu();
+            ui.close();
         }
     }
     if matches!(state.selected_objects()[..], [o] if matches!(o.kind, repub_model::shape::ShapeKind::Table(_)))
     {
         if context_item(ui, "Table Properties…", "", true) {
             action = Some(AppAction::ShowTableProperties);
-            ui.close_menu();
+            ui.close();
         }
     }
     if matches!(state.selected_objects()[..], [o] if matches!(o.kind, repub_model::shape::ShapeKind::TextEffect(_)))
     {
         if context_item(ui, "Edit WordArt…", "", true) {
             action = Some(AppAction::ShowWordArt);
-            ui.close_menu();
+            ui.close();
         }
     }
     if context_item(ui, "Format Shape…", "", has_selection) {
         action = Some(AppAction::ShowFormatShape);
-        ui.close_menu();
+        ui.close();
     }
     if context_item(ui, "Wrap Text…", "", state.selection.len() == 1) {
         action = Some(AppAction::ShowTextWrap);
-        ui.close_menu();
+        ui.close();
     }
 
     action
@@ -319,12 +319,12 @@ pub fn page_context_menu(
 
     if context_item_simple(ui, "Add Page", true) {
         action = Some(PageContextAction::AddPage);
-        ui.close_menu();
+        ui.close();
     }
 
     if context_item_simple(ui, "Duplicate", true) {
         action = Some(PageContextAction::DuplicatePage(page_index));
-        ui.close_menu();
+        ui.close();
     }
 
     ui.separator();
@@ -344,14 +344,14 @@ pub fn page_context_menu(
 
     if context_item_simple(ui, &delete_label, can_delete) {
         action = Some(PageContextAction::DeletePage(page_index));
-        ui.close_menu();
+        ui.close();
     }
 
     ui.separator();
 
     if context_item_simple(ui, "Page Properties...", !multi_select) {
         action = Some(PageContextAction::PageProperties(page_index));
-        ui.close_menu();
+        ui.close();
     }
 
     action

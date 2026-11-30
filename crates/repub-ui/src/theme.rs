@@ -4,7 +4,7 @@
 //! [`apply_theme`] installs the egui style; the colours in [`colors`] follow the
 //! same choice for everything we paint ourselves.
 
-use egui::{Color32, FontFamily, FontId, Margin, Rounding, Stroke, Style, Visuals};
+use egui::{Color32, CornerRadius, FontFamily, FontId, Margin, Stroke, Style, Visuals};
 
 /// Theme mode
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -247,6 +247,10 @@ pub mod metrics {
     pub const ROUNDING: f32 = 2.0;
     /// Custom title row on macOS (matches the native title bar height).
     pub const TITLE_BAR_HEIGHT: f32 = 30.0;
+
+    /// Width of one window control button (minimize/maximize/close) on
+    /// platforms where the title row draws its own.
+    pub const WINDOW_BUTTON_WIDTH: f32 = 46.0;
     /// Space reserved for the native traffic-light buttons.
     pub const TRAFFIC_LIGHTS_WIDTH: f32 = 78.0;
 
@@ -321,8 +325,10 @@ fn install_fonts(ctx: &egui::Context) {
         ),
     ];
     for (name, bytes) in faces {
-        defs.font_data
-            .insert(name.to_owned(), FontData::from_static(bytes));
+        defs.font_data.insert(
+            name.to_owned(),
+            std::sync::Arc::new(FontData::from_static(bytes)),
+        );
     }
 
     let fallbacks = defs
@@ -375,7 +381,7 @@ pub fn sync(ctx: &egui::Context, mode: ThemeMode) {
 fn build_style(dark: bool) -> Style {
     colors::set_dark(dark);
     let mut style = Style::default();
-    let r = Rounding::same(metrics::ROUNDING);
+    let r = CornerRadius::from(metrics::ROUNDING);
 
     let mut visuals = if dark {
         Visuals::dark()
@@ -386,20 +392,20 @@ fn build_style(dark: bool) -> Style {
     // Windows and dialogs: body, hairline border, small soft shadow
     visuals.window_fill = colors::bg_window();
     visuals.window_stroke = Stroke::new(1.0, colors::border_strong());
-    visuals.window_rounding = r;
+    visuals.window_corner_radius = r;
     visuals.window_shadow = egui::epaint::Shadow {
-        offset: egui::vec2(0.0, 4.0),
-        blur: 16.0,
-        spread: 0.0,
+        offset: [0, 4],
+        blur: 16,
+        spread: 0,
         color: Color32::from_black_alpha(if dark { 120 } else { 40 }),
     };
     visuals.popup_shadow = egui::epaint::Shadow {
-        offset: egui::vec2(0.0, 2.0),
-        blur: 8.0,
-        spread: 0.0,
+        offset: [0, 2],
+        blur: 8,
+        spread: 0,
         color: Color32::from_black_alpha(if dark { 90 } else { 30 }),
     };
-    visuals.menu_rounding = r;
+    visuals.menu_corner_radius = r;
     visuals.panel_fill = colors::bg_panel();
 
     // Labels, separators, dialog title bands
@@ -407,14 +413,14 @@ fn build_style(dark: bool) -> Style {
     visuals.widgets.noninteractive.weak_bg_fill = colors::bg_window();
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, colors::border());
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, colors::text_primary());
-    visuals.widgets.noninteractive.rounding = r;
+    visuals.widgets.noninteractive.corner_radius = r;
 
     // Office buttons: filled with a hairline border
     visuals.widgets.inactive.bg_fill = colors::bg_window();
     visuals.widgets.inactive.weak_bg_fill = colors::bg_window();
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, colors::border_strong());
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, colors::text_primary());
-    visuals.widgets.inactive.rounding = r;
+    visuals.widgets.inactive.corner_radius = r;
     visuals.widgets.inactive.expansion = 0.0;
 
     visuals.widgets.hovered.bg_fill = colors::hover();
@@ -428,21 +434,21 @@ fn build_style(dark: bool) -> Style {
         },
     );
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, colors::text_primary());
-    visuals.widgets.hovered.rounding = r;
+    visuals.widgets.hovered.corner_radius = r;
     visuals.widgets.hovered.expansion = 0.0;
 
     visuals.widgets.active.bg_fill = colors::selected();
     visuals.widgets.active.weak_bg_fill = colors::selected();
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, colors::accent());
     visuals.widgets.active.fg_stroke = Stroke::new(1.0, colors::text_primary());
-    visuals.widgets.active.rounding = r;
+    visuals.widgets.active.corner_radius = r;
     visuals.widgets.active.expansion = 0.0;
 
     visuals.widgets.open.bg_fill = colors::selected();
     visuals.widgets.open.weak_bg_fill = colors::selected();
     visuals.widgets.open.bg_stroke = Stroke::new(1.0, colors::accent());
     visuals.widgets.open.fg_stroke = Stroke::new(1.0, colors::text_primary());
-    visuals.widgets.open.rounding = r;
+    visuals.widgets.open.corner_radius = r;
 
     // Selection and focus ring
     visuals.selection.bg_fill = colors::selected();
@@ -467,7 +473,7 @@ fn build_style(dark: bool) -> Style {
     style.spacing.interact_size.y = 22.0;
     style.spacing.slider_rail_height = 3.0;
     style.spacing.combo_width = 120.0;
-    style.spacing.window_margin = Margin::same(16.0);
+    style.spacing.window_margin = Margin::same(16);
 
     // Text styles
     use egui::TextStyle;
@@ -540,30 +546,30 @@ pub fn shortcut(keys: &str) -> String {
 /// Frame style for the ribbon/toolbar area.
 pub fn ribbon_frame() -> egui::Frame {
     // Panel fill is the command-body gray; the toolbar paints the tab row white itself
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(colors::bg_ribbon())
         .inner_margin(Margin {
-            left: 0.0,
-            right: 0.0,
-            top: 2.0,
-            bottom: 0.0,
+            left: 0,
+            right: 0,
+            top: 2,
+            bottom: 0,
         })
 }
 
 /// Frame style for the simple toolbar.
 pub fn toolbar_frame() -> egui::Frame {
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(colors::bg_toolbar())
         .stroke(Stroke::new(1.0, colors::border()))
-        .inner_margin(Margin::symmetric(4.0, 2.0))
+        .inner_margin(Margin::symmetric(4, 2))
 }
 
 /// Frame style for side panels.
 pub fn panel_frame() -> egui::Frame {
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(colors::bg_panel())
         .stroke(Stroke::new(1.0, colors::border()))
-        .inner_margin(Margin::same(0.0))
+        .inner_margin(Margin::same(0))
 }
 
 /// Frame style for side panels (alias).
@@ -573,25 +579,25 @@ pub fn side_panel_frame() -> egui::Frame {
 
 /// Frame style for the page navigation pane.
 pub fn page_nav_frame() -> egui::Frame {
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(colors::bg_panel())
         .stroke(Stroke::new(1.0, colors::border()))
-        .inner_margin(Margin::same(4.0))
+        .inner_margin(Margin::same(4))
 }
 
 /// Frame style for the status bar.
 pub fn status_bar_frame() -> egui::Frame {
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(colors::bg_status())
         .stroke(Stroke::new(1.0, colors::border()))
-        .inner_margin(Margin::symmetric(8.0, 2.0))
+        .inner_margin(Margin::symmetric(8, 2))
 }
 
 /// Frame style for the canvas area.
 pub fn canvas_frame() -> egui::Frame {
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(colors::workspace())
-        .inner_margin(Margin::same(0.0))
+        .inner_margin(Margin::same(0))
 }
 
 /// Panel header with Office-style formatting.

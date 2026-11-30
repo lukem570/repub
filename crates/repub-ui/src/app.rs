@@ -2699,25 +2699,27 @@ impl RepubApp {
 }
 
 impl eframe::App for RepubApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.frame(ctx);
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.frame_ui(ui);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.settings.save();
-    }
-
-    #[cfg(target_arch = "wasm32")]
     fn on_exit(&mut self) {
         self.settings.save();
     }
 }
 
 impl RepubApp {
-    /// Build one frame of the whole UI. Called by eframe every frame, and by
-    /// tests that drive the app with synthetic input through `egui::Context::run`.
+    /// Build one frame of the whole UI from a [`egui::Context`]: the entry
+    /// point for tests that drive the app with synthetic input through
+    /// `egui::Context::run_ui`.
     pub fn frame(&mut self, ctx: &egui::Context) {
+        ctx.root_ui(|ui| self.frame_ui(ui));
+    }
+
+    /// Build one frame of the whole UI into the viewport's root [`egui::Ui`].
+    /// Called by eframe every frame.
+    fn frame_ui(&mut self, ui: &mut egui::Ui) {
+        let ctx = &ui.ctx().clone();
         // Match System Appearance follows the desktop as it changes
         crate::theme::sync(ctx, self.settings.theme);
         // Document text slots are shared by the page thumbnails and the canvas
@@ -2791,16 +2793,18 @@ impl RepubApp {
             }
         }
 
-        // macOS: our own title row under the transparent native title bar
-        #[cfg(target_os = "macos")]
+        // Our own title row: on macOS under the transparent native title bar,
+        // elsewhere at the top of the undecorated window, where it also draws
+        // the minimize/maximize/close buttons.
+        #[cfg(not(target_arch = "wasm32"))]
         {
             let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
             let inset = crate::panels::title_bar::toolbar_inset(fullscreen);
-            let title_actions = egui::TopBottomPanel::top("title_bar")
-                .frame(egui::Frame::none().fill(crate::theme::colors::title_bar()))
-                .exact_height(crate::theme::metrics::TITLE_BAR_HEIGHT)
+            let title_actions = egui::Panel::top("title_bar")
+                .frame(egui::Frame::NONE.fill(crate::theme::colors::title_bar()))
+                .exact_size(crate::theme::metrics::TITLE_BAR_HEIGHT)
                 .show_separator_line(false)
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     crate::panels::title_bar::show(ui, &self.state, inset)
                 })
                 .inner;
@@ -2810,11 +2814,11 @@ impl RepubApp {
         }
 
         // Ribbon (tab row + command body)
-        let ribbon_actions = egui::TopBottomPanel::top("toolbar")
+        let ribbon_actions = egui::Panel::top("toolbar")
             .frame(crate::theme::ribbon_frame())
             .resizable(false)
             .show_separator_line(false)
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 // The ribbon sizes itself (it shrinks to the tab row when collapsed)
                 let ribbon_ctx = crate::panels::toolbar::RibbonContext {
                     clipboard_empty: self.clipboard.objects.is_empty(),
@@ -2829,10 +2833,10 @@ impl RepubApp {
         }
 
         // Status bar with custom frame
-        let status_bar_action = egui::TopBottomPanel::bottom("status_bar")
+        let status_bar_action = egui::Panel::bottom("status_bar")
             .frame(crate::theme::status_bar_frame())
-            .exact_height(crate::theme::metrics::STATUS_BAR_HEIGHT)
-            .show(ctx, |ui| {
+            .exact_size(crate::theme::metrics::STATUS_BAR_HEIGHT)
+            .show(ui, |ui| {
                 // Union of the selected objects' bounds
                 let selection = self
                     .state
@@ -2881,11 +2885,11 @@ impl RepubApp {
 
         // Pages panel (left) with custom frame
         if self.settings.left_panel_visible && self.state.has_document() {
-            egui::SidePanel::left("pages_panel")
+            egui::Panel::left("pages_panel")
                 .frame(crate::theme::side_panel_frame())
-                .default_width(self.settings.left_panel_width)
+                .default_size(self.settings.left_panel_width)
                 .resizable(true)
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     self.pages_panel.show(ui, &mut self.state, &mut self.canvas);
                 });
             if std::mem::take(&mut self.pages_panel.collapse_requested) {
@@ -2893,11 +2897,11 @@ impl RepubApp {
             }
         } else if self.state.has_document() {
             // Collapsed: a narrow strip with an expand chevron and a vertical "Pages" label
-            egui::SidePanel::left("pages_collapsed")
+            egui::Panel::left("pages_collapsed")
                 .frame(crate::theme::side_panel_frame())
-                .exact_width(26.0)
+                .exact_size(26.0)
                 .resizable(false)
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     let strip = ui.max_rect();
                     let response =
                         ui.interact(strip, ui.id().with("expand_pages"), egui::Sense::click());
@@ -2941,25 +2945,23 @@ impl RepubApp {
 
         // Selection pane (right, outside the Format pane)
         if self.settings.selection_pane_visible && self.state.has_document() {
-            egui::SidePanel::right("selection_pane")
+            egui::Panel::right("selection_pane")
                 .frame(crate::theme::side_panel_frame())
-                .default_width(220.0)
+                .default_size(220.0)
                 .resizable(true)
-                .show(ctx, |ui| {
-                    crate::panels::selection::show(ui, &mut self.state)
-                });
+                .show(ui, |ui| crate::panels::selection::show(ui, &mut self.state));
         }
 
         // Central canvas with rulers, or the start screen when no document is open
         let canvas_action = if self.state.has_document() {
             egui::CentralPanel::default()
                 .frame(crate::theme::canvas_frame())
-                .show(ctx, |ui| self.show_canvas_with_rulers(ui))
+                .show(ui, |ui| self.show_canvas_with_rulers(ui))
                 .inner
         } else {
             let start_action = egui::CentralPanel::default()
-                .frame(egui::Frame::none().fill(crate::theme::colors::backstage_body()))
-                .show(ctx, |ui| {
+                .frame(egui::Frame::NONE.fill(crate::theme::colors::backstage_body()))
+                .show(ui, |ui| {
                     self.start_screen
                         .show_start(ui, &self.settings.recent_files)
                 })
@@ -3106,6 +3108,11 @@ impl RepubApp {
         // Move / rename page dialogs
         self.move_page_dialog.show(ctx, &mut self.state);
         self.rename_page_dialog.show(ctx, &mut self.state);
+
+        // Undecorated window: drag the edges to resize. Last, so the resize
+        // cursor wins over widget hover cursors in the edge band.
+        #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+        crate::panels::title_bar::handle_edge_resize(ctx);
     }
 }
 
@@ -3209,11 +3216,12 @@ impl RepubApp {
                 corner_rect.shrink(0.5),
                 0.0,
                 egui::Stroke::new(1.0, crate::theme::colors::ruler_border()),
+                egui::StrokeKind::Middle,
             );
 
             let zoom = self.state.zoom;
             let (h_response, h_interaction) = ui
-                .allocate_new_ui(egui::UiBuilder::new().max_rect(h_ruler_rect), |ui| {
+                .scope_builder(egui::UiBuilder::new().max_rect(h_ruler_rect), |ui| {
                     Ruler::new(RulerOrientation::Horizontal)
                         .page_origin(page_x)
                         .page_size(page_w)
@@ -3224,7 +3232,7 @@ impl RepubApp {
                 })
                 .inner;
             let (v_response, v_interaction) = ui
-                .allocate_new_ui(egui::UiBuilder::new().max_rect(v_ruler_rect), |ui| {
+                .scope_builder(egui::UiBuilder::new().max_rect(v_ruler_rect), |ui| {
                     Ruler::new(RulerOrientation::Vertical)
                         .page_origin(page_y)
                         .page_size(page_h)
@@ -3311,7 +3319,7 @@ impl RepubApp {
         }
 
         let action = ui
-            .allocate_new_ui(egui::UiBuilder::new().max_rect(canvas_rect), |ui| {
+            .scope_builder(egui::UiBuilder::new().max_rect(canvas_rect), |ui| {
                 self.canvas.show(ui, &mut self.state)
             })
             .inner;
@@ -3361,7 +3369,7 @@ impl RepubApp {
                 bar.bottom(),
                 egui::Stroke::new(1.0, crate::theme::colors::accent()),
             );
-            ui.allocate_new_ui(
+            ui.scope_builder(
                 egui::UiBuilder::new().max_rect(bar.shrink2(egui::vec2(10.0, 3.0))),
                 |ui| {
                     // The button first (from the right), so long text truncates instead of hiding it

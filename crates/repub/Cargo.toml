@@ -12,8 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 repub-ui = { workspace = true }
-eframe = { version = "0.29", features = ["wgpu"] }
-egui = "0.29"
+eframe = { version = "0.37", features = ["wgpu"] }
+egui = "0.37"
 image = { version = "0.25", default-features = false, features = ["png"] }
 env_logger = "0.11"
 log = "0.4"

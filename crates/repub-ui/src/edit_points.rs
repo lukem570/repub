@@ -133,13 +133,14 @@ pub fn draw(painter: &egui::Painter, page_rect: Rect, state: &AppState) {
         };
         painter.rect_filled(
             Rect::from_center_size(c, egui::Vec2::splat(r)),
-            egui::Rounding::ZERO,
+            egui::CornerRadius::ZERO,
             fill,
         );
         painter.rect_stroke(
             Rect::from_center_size(c, egui::Vec2::splat(r)),
-            egui::Rounding::ZERO,
+            egui::CornerRadius::ZERO,
             Stroke::new(1.0, colors::accent()),
+            egui::StrokeKind::Middle,
         );
     }
 }

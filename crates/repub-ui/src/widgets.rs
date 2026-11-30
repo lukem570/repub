@@ -34,8 +34,12 @@ impl Widget for ColorButton {
         if ui.is_rect_visible(rect) {
             let visuals = ui.style().interact(&response);
             ui.painter().rect_filled(rect, 4.0, self.color);
-            ui.painter()
-                .rect_stroke(rect, 4.0, Stroke::new(1.0, visuals.fg_stroke.color));
+            ui.painter().rect_stroke(
+                rect,
+                4.0,
+                Stroke::new(1.0, visuals.fg_stroke.color),
+                egui::StrokeKind::Middle,
+            );
         }
 
         response
@@ -194,17 +198,11 @@ impl StatusBar {
                             .min_size(Vec2::new(40.0, 18.0)),
                     )
                     .on_hover_text("Zoom level");
-                let zoom_popup_id = ui.make_persistent_id("zoom_menu_popup");
-                if zoom_response.clicked() {
-                    ui.memory_mut(|mem| mem.toggle_popup(zoom_popup_id));
-                }
-                egui::popup_above_or_below_widget(
-                    ui,
-                    zoom_popup_id,
-                    &zoom_response,
-                    egui::AboveOrBelow::Above,
-                    egui::PopupCloseBehavior::CloseOnClick,
-                    |ui| {
+                egui::Popup::menu(&zoom_response)
+                    .id(ui.make_persistent_id("zoom_menu_popup"))
+                    .align(egui::RectAlign::TOP)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+                    .show(|ui| {
                         ui.set_min_width(120.0);
                         for &(zoom_level, label) in Self::ZOOM_PRESETS {
                             if ui
@@ -218,8 +216,7 @@ impl StatusBar {
                         if ui.selectable_label(false, "Whole Page").clicked() {
                             action = Some(StatusBarAction::SetZoom(-1.0));
                         }
-                    },
-                );
+                    });
 
                 // − slider +
                 if Self::icon_button(ui, Icon::Add, false, has_doc, "Zoom in").clicked() {

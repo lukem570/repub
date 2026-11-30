@@ -28,6 +28,12 @@ fn main() -> eframe::Result<()> {
         .with_titlebar_shown(false)
         .with_title_shown(false);
 
+    // Linux/Windows: no native decorations; the title row draws its own
+    // minimize/maximize/close buttons and the app resizes by its edges
+    // (see `panels::title_bar`).
+    #[cfg(not(target_os = "macos"))]
+    let viewport = viewport.with_decorations(false);
+
     let native_options = eframe::NativeOptions {
         viewport,
         // wgpu backend: canvas text is drawn by a WGSL SDF shader (see sdf_text)

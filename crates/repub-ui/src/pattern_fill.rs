@@ -85,6 +85,7 @@ pub fn tile_image(pattern: &Pattern) -> ColorImage {
     }
     ColorImage {
         size: [8, 8],
+        source_size: egui::Vec2::splat(8.0),
         pixels,
     }
 }
@@ -312,7 +313,9 @@ mod tests {
     #[test]
     fn mesh_is_textured_in_the_shapes_frame() {
         let ctx = egui::Context::default();
-        let _ = ctx.run(Default::default(), |_| {});
+        ctx.run_pass(Default::default(), |_| {})
+            .textures_delta
+            .clear();
         set_context(&ctx);
         let p = Pattern::new(PatternType::Cross, Color::BLACK, Color::WHITE);
         let map = DocToScreen {
@@ -335,5 +338,8 @@ mod tests {
             (far.x - 5.0).abs() < 0.1 && (far.y - 2.0).abs() < 0.1,
             "{far:?}"
         );
+        // No renderer applies texture deltas here, and epaint panics if they
+        // are dropped unhandled
+        ctx.tex_manager().write().take_delta().clear();
     }
 }

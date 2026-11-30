@@ -180,7 +180,12 @@ impl TextWrapDialog {
             } else {
                 colors::border()
             };
-            painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.0, border_color));
+            painter.rect_stroke(
+                rect,
+                4.0,
+                egui::Stroke::new(1.0, border_color),
+                egui::StrokeKind::Middle,
+            );
 
             // Draw wrap style icon
             let icon_rect = rect.shrink(8.0);

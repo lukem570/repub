@@ -42,7 +42,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.90"
+rust-version = "1.95"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/repub/repub"
 keywords = ["publishing", "desktop-publishing", "document", "pdf"]
@@ -90,8 +90,8 @@ pollster = "0.4"
 bytemuck = { version = "1.14", features = ["derive"] }
 
 # GUI
-eframe = "0.26"
-egui = "0.26"
+eframe = "0.37"
+egui = "0.37"
 
 # File formats
 cfb = "0.9"

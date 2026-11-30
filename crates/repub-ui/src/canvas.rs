@@ -1,6 +1,6 @@
 //! Document canvas for rendering and interaction.
 
-use egui::{Pos2, Rect, Rounding, Sense, Stroke, TextureHandle, Vec2};
+use egui::{CornerRadius, Pos2, Rect, Sense, Stroke, TextureHandle, Vec2};
 use repub_geometry::Point;
 use repub_model::shape::{Shape, ShapeKind};
 
@@ -177,7 +177,7 @@ impl Canvas {
                 painter.add(egui::Shape::Rect(
                     egui::epaint::RectShape::filled(
                         bounds.translate(Vec2::new(2.0, 2.0)),
-                        Rounding::ZERO,
+                        CornerRadius::ZERO,
                         colors::page_shadow(),
                     )
                     .with_blur_width(6.0),
@@ -387,19 +387,20 @@ impl Canvas {
             } else {
                 "Ctrl"
             };
-            egui::show_tooltip_at_pointer(
-                ui.ctx(),
+            egui::Tooltip::always_open(
+                ui.ctx().clone(),
                 ui.layer_id(),
                 egui::Id::new("canvas_link_tip"),
-                |ui| {
-                    ui.label(link.target.clone());
-                    ui.label(
-                        egui::RichText::new(format!("{key}+click to follow link"))
-                            .small()
-                            .color(colors::text_secondary()),
-                    );
-                },
-            );
+                egui::PopupAnchor::Pointer,
+            )
+            .show(|ui| {
+                ui.label(link.target.clone());
+                ui.label(
+                    egui::RichText::new(format!("{key}+click to follow link"))
+                        .small()
+                        .color(colors::text_secondary()),
+                );
+            });
         }
 
         triggered_action
@@ -526,8 +527,9 @@ impl Canvas {
         self.paint_page_background(painter, page_rect, page);
         painter.rect_stroke(
             page_rect,
-            Rounding::ZERO,
+            CornerRadius::ZERO,
             Stroke::new(1.0, colors::page_border()),
+            egui::StrokeKind::Middle,
         );
 
         // Draw grid (behind objects but on page)
@@ -963,7 +965,7 @@ impl Canvas {
         page_rect: Rect,
         page: &repub_model::Page,
     ) {
-        painter.rect_filled(page_rect, Rounding::ZERO, colors::page());
+        painter.rect_filled(page_rect, CornerRadius::ZERO, colors::page());
         let Some(fill) = page.background.as_ref().filter(|f| !f.is_none()) else {
             return;
         };
@@ -1250,11 +1252,12 @@ impl Canvas {
                     && crate::text_chain::overflow_pos(tf).is_some()
                 {
                     let mark = overflow_mark_rect(tf, origin, zoom);
-                    painter.rect_filled(mark, Rounding::same(2.0), egui::Color32::WHITE);
+                    painter.rect_filled(mark, CornerRadius::from(2.0), egui::Color32::WHITE);
                     painter.rect_stroke(
                         mark,
-                        Rounding::same(2.0),
+                        CornerRadius::from(2.0),
                         Stroke::new(1.0, colors::selection_frame()),
+                        egui::StrokeKind::Middle,
                     );
                     painter.text(
                         mark.center(),
@@ -1387,13 +1390,14 @@ impl Canvas {
                     // Placeholder: grey box with an X
                     painter.rect_filled(
                         screen_rect,
-                        Rounding::ZERO,
+                        CornerRadius::ZERO,
                         egui::Color32::from_rgb(220, 220, 220),
                     );
                     painter.rect_stroke(
                         screen_rect,
-                        Rounding::ZERO,
+                        CornerRadius::ZERO,
                         Stroke::new(1.0, egui::Color32::GRAY),
+                        egui::StrokeKind::Middle,
                     );
                     painter.line_segment(
                         [screen_rect.left_top(), screen_rect.right_bottom()],
@@ -1418,8 +1422,9 @@ impl Canvas {
                 if editor.is_some() && !is_selected(obj.common.id) && obj.line.is_none() {
                     painter.rect_stroke(
                         screen_rect,
-                        Rounding::ZERO,
+                        CornerRadius::ZERO,
                         Stroke::new(1.0, egui::Color32::from_gray(200)),
+                        egui::StrokeKind::Middle,
                     );
                 }
             }
@@ -1507,7 +1512,7 @@ impl Canvas {
                         repub_model::styles::Fill::Solid(color) => {
                             shapes.push(egui::Shape::rect_filled(
                                 cell_rect,
-                                Rounding::ZERO,
+                                CornerRadius::ZERO,
                                 core_color_to_egui(color, 1.0),
                             ));
                         }
@@ -1516,7 +1521,7 @@ impl Canvas {
                             // Create a shape from the cell rect, apply gradient
                             let outline = vec![egui::Shape::rect_filled(
                                 cell_rect,
-                                Rounding::ZERO,
+                                CornerRadius::ZERO,
                                 egui::Color32::WHITE,
                             )];
                             shapes.push(crate::gradient::fill_shapes(
@@ -1533,7 +1538,7 @@ impl Canvas {
                             // Pattern or texture - use primary color as fallback
                             shapes.push(egui::Shape::rect_filled(
                                 cell_rect,
-                                Rounding::ZERO,
+                                CornerRadius::ZERO,
                                 core_color_to_egui(&other.primary_color(), 1.0),
                             ));
                         }
@@ -2255,14 +2260,15 @@ impl Canvas {
         // A tooltip in the theme's surface colour, so its text reads clearly
         painter.rect_filled(
             bg_rect.translate(Vec2::new(0.0, 1.0)),
-            Rounding::same(3.0),
+            CornerRadius::from(3.0),
             egui::Color32::from_black_alpha(25),
         );
-        painter.rect_filled(bg_rect, Rounding::same(3.0), colors::bg_window());
+        painter.rect_filled(bg_rect, CornerRadius::from(3.0), colors::bg_window());
         painter.rect_stroke(
             bg_rect,
-            Rounding::same(3.0),
+            CornerRadius::from(3.0),
             Stroke::new(1.0, colors::border_strong()),
+            egui::StrokeKind::Middle,
         );
 
         // Text
@@ -2295,7 +2301,12 @@ impl Canvas {
                     }
                 }
                 None => {
-                    painter.rect_stroke(screen_rect, Rounding::ZERO, stroke);
+                    painter.rect_stroke(
+                        screen_rect,
+                        CornerRadius::ZERO,
+                        stroke,
+                        egui::StrokeKind::Middle,
+                    );
                 }
             }
         } else if let Some((start, end)) = self.draw_state.line() {
@@ -2314,7 +2325,7 @@ impl Canvas {
             let screen_rect = self.doc_to_screen_rect(page_rect, &rect, state);
 
             // Draw semi-transparent fill
-            painter.rect_filled(screen_rect, Rounding::ZERO, colors::marquee_fill());
+            painter.rect_filled(screen_rect, CornerRadius::ZERO, colors::marquee_fill());
 
             // Draw animated marching ants border
             let ctx = painter.ctx();
@@ -2697,7 +2708,8 @@ impl Canvas {
             }
 
             // Plain scrolling pans (the command-modified scroll above zooms instead)
-            let (scroll_delta, command) = ctx.input(|i| (i.raw_scroll_delta, i.modifiers.command));
+            let (scroll_delta, command) =
+                ctx.input(|i| (i.smooth_scroll_delta, i.modifiers.command));
             if !command {
                 state.pan_offset.y += scroll_delta.y as f64;
                 // Horizontal scroll (two-finger swipe on trackpad)
@@ -3975,7 +3987,7 @@ pub fn workspace_scrollbar(
     let id = ui.id().with(("workspace_scrollbar", vertical));
     let response = ui.interact(rect, id, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, Rounding::ZERO, colors::scrollbar_track());
+    painter.rect_filled(rect, CornerRadius::ZERO, colors::scrollbar_track());
 
     let along = |v: Vec2| if vertical { v.y } else { v.x };
     let track_len = if vertical {
@@ -4048,7 +4060,7 @@ pub fn workspace_scrollbar(
         colors::scrollbar_thumb()
     };
     let radius = (SCROLLBAR_SIZE - 2.0 * inset) / 2.0;
-    painter.rect_filled(thumb_rect, Rounding::same(radius), color);
+    painter.rect_filled(thumb_rect, CornerRadius::from(radius), color);
 }
 
 /// Small previous/next page button drawn under the vertical scroll bar.
@@ -4069,7 +4081,7 @@ pub fn page_step_button(ui: &mut egui::Ui, rect: Rect, up: bool, enabled: bool) 
     } else {
         colors::scrollbar_track()
     };
-    painter.rect_filled(rect, Rounding::ZERO, bg);
+    painter.rect_filled(rect, CornerRadius::ZERO, bg);
 
     // Double chevron (⏶ / ⏷) like Publisher's page buttons
     let disabled_arrow = if colors::is_dark() {
@@ -4483,7 +4495,7 @@ pub fn shape_object_shapes(
             let rect = map.rect(&shape.common.bounds);
             fills.push(egui::Shape::rect_filled(
                 rect,
-                Rounding::same(*corner_radius as f32 * map.scale),
+                CornerRadius::from(*corner_radius as f32 * map.scale),
                 fill,
             ));
             if stroke.width > 0.0 {
@@ -4498,8 +4510,9 @@ pub fn shape_object_shapes(
                     }
                     None => out.push(egui::Shape::rect_stroke(
                         rect,
-                        Rounding::same(*corner_radius as f32 * map.scale),
+                        CornerRadius::from(*corner_radius as f32 * map.scale),
                         stroke,
+                        egui::StrokeKind::Middle,
                     )),
                 }
             }
@@ -4978,7 +4991,7 @@ fn silhouette_shapes(
             let fill = core_color_to_egui(&color, 1.0);
             let radius = (corner_radius + spread.max(0.0)) as f32 * map.scale;
             return vec![egui::Shape::Rect(
-                egui::epaint::RectShape::filled(rect, Rounding::same(radius), fill)
+                egui::epaint::RectShape::filled(rect, CornerRadius::from(radius), fill)
                     .with_blur_width(blur as f32 * map.scale),
             )];
         }
@@ -5290,11 +5303,12 @@ fn rotate_shapes(shapes: Vec<egui::Shape>, centre: Pos2, sin: f32, cos: f32) -> 
                 p.points = p.points.into_iter().map(turn).collect();
                 egui::Shape::Path(p)
             }
-            egui::Shape::Mesh(mut m) => {
+            egui::Shape::Mesh(m) => {
+                let mut m = std::sync::Arc::unwrap_or_clone(m);
                 for v in &mut m.vertices {
                     v.pos = turn(v.pos);
                 }
-                egui::Shape::Mesh(m)
+                egui::Shape::Mesh(m.into())
             }
             other => other,
         })

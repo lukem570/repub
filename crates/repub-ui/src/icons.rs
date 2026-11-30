@@ -204,8 +204,8 @@ impl Icon {
 
     /// Paint this icon into `rect`, tinted `color` (ignored for multi-color icons).
     pub fn paint(self, ui: &egui::Ui, rect: egui::Rect, color: Color32) {
-        self.image(rect.width().min(rect.height()), color)
-            .paint_at(ui, rect);
+        let rect = snap_icon_rect(ui, rect);
+        self.image(rect.width(), color).paint_at(ui, rect);
     }
 
     /// Paint this icon for a command that may be disabled: monochrome icons use
@@ -218,7 +218,8 @@ impl Icon {
         color: Color32,
         disabled: Color32,
     ) {
-        let size = rect.width().min(rect.height());
+        let rect = snap_icon_rect(ui, rect);
+        let size = rect.width();
         let image = if self.is_multicolor() {
             let image = self.image(size, color);
             if enabled {
@@ -231,4 +232,21 @@ impl Icon {
         };
         image.paint_at(ui, rect);
     }
+}
+
+/// The largest square centered in `rect`, snapped to whole physical pixels.
+///
+/// The SVG is rasterized at the on-screen pixel size, so a whole-pixel square
+/// makes the texture map 1:1 to screen pixels; drawn between pixels (or at a
+/// fractional size) the icon is resampled and goes soft, most visibly at 100%
+/// display scale.
+fn snap_icon_rect(ui: &egui::Ui, rect: egui::Rect) -> egui::Rect {
+    let ppp = ui.ctx().pixels_per_point();
+    let side = (rect.width().min(rect.height()) * ppp).round().max(1.0);
+    let min_x = (rect.center().x * ppp - side * 0.5).round();
+    let min_y = (rect.center().y * ppp - side * 0.5).round();
+    egui::Rect::from_min_size(
+        egui::pos2(min_x / ppp, min_y / ppp),
+        Vec2::splat(side / ppp),
+    )
 }

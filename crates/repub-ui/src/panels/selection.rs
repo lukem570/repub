@@ -210,14 +210,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                                     .clicked()
                                 {
                                     edit = Some(Edit::MoveLayer(li, true));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                                 if ui
                                     .add_enabled(li > 0, egui::Button::new("Move layer down"))
                                     .clicked()
                                 {
                                     edit = Some(Edit::MoveLayer(li, false));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                                 if ui
                                     .add_enabled(
@@ -227,7 +227,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                                     .clicked()
                                 {
                                     edit = Some(Edit::MoveSelectionToLayer(li));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                                 if ui
                                     .add(egui::Button::new(if layer.printable {
@@ -238,14 +238,14 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
                                     .clicked()
                                 {
                                     edit = Some(Edit::LayerPrintable(li, !layer.printable));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                                 if ui
                                     .add_enabled(layer_count > 1, egui::Button::new("Delete layer"))
                                     .clicked()
                                 {
                                     edit = Some(Edit::RemoveLayer(li));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                             });
                             menu.response.on_hover_text("Layer options");

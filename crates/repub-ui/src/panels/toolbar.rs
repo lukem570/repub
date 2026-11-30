@@ -352,9 +352,11 @@ impl Toolbar {
         accent: Option<Color32>,
         filled: bool,
     ) -> Response {
-        let galley = ui.fonts(|f| {
-            f.layout_no_wrap(title.to_owned(), fonts::ribbon_tab(), Color32::PLACEHOLDER)
-        });
+        let galley = ui.painter().layout_no_wrap(
+            title.to_owned(),
+            fonts::ribbon_tab(),
+            Color32::PLACEHOLDER,
+        );
         let size = Vec2::new(galley.size().x + 22.0, TAB_ROW_HEIGHT);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         let painter = ui.painter();
@@ -378,11 +380,11 @@ impl Toolbar {
             // Active tab merges into the ribbon body: fill down over the body's top border
             painter.rect_filled(
                 tab_rect,
-                egui::Rounding {
-                    nw: 2.0,
-                    ne: 2.0,
-                    sw: 0.0,
-                    se: 0.0,
+                egui::CornerRadius {
+                    nw: 2,
+                    ne: 2,
+                    sw: 0,
+                    se: 0,
                 },
                 colors::bg_ribbon(),
             );
@@ -1781,7 +1783,7 @@ fn shapes_button(ui: &mut Ui, state: &mut AppState, enabled: bool) {
         }
         ui.separator();
         if crate::shape_gallery::show(ui, state) {
-            ui.close_menu();
+            ui.close();
         }
     });
 }
@@ -2197,7 +2199,7 @@ fn font_family_box(ui: &mut Ui, state: &AppState, enabled: bool, actions: &mut V
                 if ui.selectable_label(on, &family).clicked() {
                     actions.push(AppAction::SetFontFamily(family));
                     ui.data_mut(|d| d.remove::<String>(filter_id));
-                    ui.close_menu();
+                    ui.close();
                 }
             }
         });
@@ -2291,8 +2293,12 @@ fn swatches(ui: &mut Ui) -> Option<repub_color::Color> {
                 } else {
                     colors::border()
                 };
-                ui.painter()
-                    .rect_stroke(rect, 0.0, Stroke::new(1.0, border));
+                ui.painter().rect_stroke(
+                    rect,
+                    0.0,
+                    Stroke::new(1.0, border),
+                    egui::StrokeKind::Middle,
+                );
                 if response.on_hover_text(name).clicked() {
                     picked = Some(repub_color::Color::from_rgb8(r, g, b));
                 }
@@ -2323,8 +2329,9 @@ fn checkbox_action(
 /// launcher in the label row. Returns true when the launcher was clicked.
 fn group(ui: &mut Ui, name: &str, launcher: bool, add: impl FnOnce(&mut Ui)) -> bool {
     let mut launched = false;
-    let label =
-        ui.fonts(|f| f.layout_no_wrap(name.to_owned(), fonts::small(), Color32::PLACEHOLDER));
+    let label = ui
+        .painter()
+        .layout_no_wrap(name.to_owned(), fonts::small(), Color32::PLACEHOLDER);
     let min_width = label.size().x + if launcher { 28.0 } else { 12.0 };
 
     let response = ui
@@ -2430,7 +2437,8 @@ fn large_button(ui: &mut Ui, b: Btn) -> (Response, Hit) {
         .label
         .split('\n')
         .map(|line| {
-            ui.fonts(|f| f.layout_no_wrap(line.to_owned(), label_font(), Color32::PLACEHOLDER))
+            ui.painter()
+                .layout_no_wrap(line.to_owned(), label_font(), Color32::PLACEHOLDER)
         })
         .collect();
     let chevron_inline = b.dropdown && lines.len() > 1;
@@ -2451,7 +2459,7 @@ fn large_button(ui: &mut Ui, b: Btn) -> (Response, Hit) {
         painter.rect_filled(rect, metrics::ROUNDING, fill);
     }
     if let Some(stroke) = stroke {
-        painter.rect_stroke(rect, metrics::ROUNDING, stroke);
+        painter.rect_stroke(rect, metrics::ROUNDING, stroke, egui::StrokeKind::Middle);
     }
     if b.split && b.enabled && response.hovered() && !b.checked {
         painter.hline(
@@ -2512,7 +2520,8 @@ fn large_button(ui: &mut Ui, b: Btn) -> (Response, Hit) {
 /// Small button: 16 px icon with its label to the right.
 fn small_button(ui: &mut Ui, b: Btn) -> (Response, Hit) {
     let galley =
-        ui.fonts(|f| f.layout_no_wrap(b.label.to_owned(), label_font(), Color32::PLACEHOLDER));
+        ui.painter()
+            .layout_no_wrap(b.label.to_owned(), label_font(), Color32::PLACEHOLDER);
     let chevron = if b.dropdown { 14.0 } else { 0.0 };
     let width = 4.0 + 16.0 + 5.0 + galley.size().x + chevron + 6.0;
     let sense = if b.enabled {
@@ -2531,7 +2540,8 @@ fn small_button(ui: &mut Ui, b: Btn) -> (Response, Hit) {
         ui.painter().rect_filled(rect, metrics::ROUNDING, fill);
     }
     if let Some(stroke) = stroke {
-        ui.painter().rect_stroke(rect, metrics::ROUNDING, stroke);
+        ui.painter()
+            .rect_stroke(rect, metrics::ROUNDING, stroke, egui::StrokeKind::Middle);
     }
     if b.split && b.enabled && response.hovered() {
         ui.painter().vline(
@@ -2588,7 +2598,8 @@ fn icon_button(ui: &mut Ui, b: Btn) -> Response {
         ui.painter().rect_filled(rect, metrics::ROUNDING, fill);
     }
     if let Some(stroke) = stroke {
-        ui.painter().rect_stroke(rect, metrics::ROUNDING, stroke);
+        ui.painter()
+            .rect_stroke(rect, metrics::ROUNDING, stroke, egui::StrokeKind::Middle);
     }
     let icon_rect = Rect::from_min_size(rect.left_top() + Vec2::new(3.0, 3.0), Vec2::splat(16.0));
     b.icon.paint_state(
@@ -2612,22 +2623,18 @@ fn icon_button(ui: &mut Ui, b: Btn) -> Response {
 }
 
 /// Open a popup menu under `response` when `hit` is `Hit::Menu`.
-fn dropdown(ui: &mut Ui, response: &Response, hit: Hit, id: &str, add: impl FnOnce(&mut Ui)) {
-    let id = Id::new(id);
-    if hit == Hit::Menu {
-        ui.memory_mut(|m| m.toggle_popup(id));
-    }
-    egui::popup::popup_below_widget(
-        ui,
-        id,
-        response,
-        egui::PopupCloseBehavior::CloseOnClick,
-        |ui| {
+fn dropdown(_ui: &mut Ui, response: &Response, hit: Hit, id: &str, add: impl FnOnce(&mut Ui)) {
+    let set_open = (hit == Hit::Menu).then_some(egui::SetOpenCommand::Toggle);
+    egui::Popup::from_response(response)
+        .id(Id::new(id))
+        .kind(egui::PopupKind::Menu)
+        .open_memory(set_open)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+        .show(|ui| {
             ui.set_min_width(190.0);
             ui.spacing_mut().item_spacing.y = 0.0;
             add(ui);
-        },
-    );
+        });
 }
 
 /// One row in a ribbon dropdown menu, with an optional SVG icon and shortcut text.
@@ -2638,8 +2645,9 @@ fn menu_item(
     shortcut_text: Option<String>,
     enabled: bool,
 ) -> bool {
-    let galley =
-        ui.fonts(|f| f.layout_no_wrap(label.to_owned(), fonts::body(), Color32::PLACEHOLDER));
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), fonts::body(), Color32::PLACEHOLDER);
     let width = ui.available_width().max(190.0);
     let sense = if enabled {
         Sense::click()
