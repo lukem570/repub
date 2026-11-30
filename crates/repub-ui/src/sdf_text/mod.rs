@@ -225,10 +225,23 @@ pub fn draw_text_frame(painter: &Painter, page_origin: Pos2, zoom: f32, shape: &
             1.0 - (p.y - clip.min.y) / clip.height() * 2.0,
         ]
     };
+    // The scissor above can only cut the rotated frame's bounding box, so
+    // overflowing text would show beside a rotated frame's edges. In document
+    // space the frame is still axis-aligned, so each quad is clipped against
+    // it exactly before it rotates.
+    let frame = [
+        bounds.origin.x as f32,
+        bounds.origin.y as f32,
+        (bounds.origin.x + bounds.size.width) as f32,
+        (bounds.origin.y + bounds.size.height) as f32,
+    ];
     let mut vertices = Vec::with_capacity(quads.len() * 6);
     for q in &quads {
-        let [x0, y0, x1, y1] = q.rect;
-        let [u0, v0, u1, v1] = q.uv;
+        let Some((rect, uv)) = clip_quad(q.rect, q.uv, frame) else {
+            continue;
+        };
+        let [x0, y0, x1, y1] = rect;
+        let [u0, v0, u1, v1] = uv;
         // Synthetic italic: shear horizontally about the baseline
         let shear = |x: f32, y: f32| to_screen(x + q.skew * (q.baseline - y), y);
         let corner = |x: f32, y: f32, u: f32, v: f32| Vertex {
@@ -256,4 +269,65 @@ pub fn draw_text_frame(painter: &Painter, page_origin: Pos2, zoom: f32, shape: &
             },
         ));
     true
+}
+
+/// Clip a textured quad to `frame` (`[x0, y0, x1, y1]`), trimming its texture
+/// coordinates with it. `None` when nothing of the quad remains.
+fn clip_quad(rect: [f32; 4], uv: [f32; 4], frame: [f32; 4]) -> Option<([f32; 4], [f32; 4])> {
+    let [x0, y0, x1, y1] = rect;
+    let [u0, v0, u1, v1] = uv;
+    let cx0 = x0.max(frame[0]);
+    let cy0 = y0.max(frame[1]);
+    let cx1 = x1.min(frame[2]);
+    let cy1 = y1.min(frame[3]);
+    if cx0 >= cx1 || cy0 >= cy1 {
+        return None;
+    }
+    let fu = |x: f32| {
+        if x1 > x0 {
+            u0 + (x - x0) / (x1 - x0) * (u1 - u0)
+        } else {
+            u0
+        }
+    };
+    let fv = |y: f32| {
+        if y1 > y0 {
+            v0 + (y - y0) / (y1 - y0) * (v1 - v0)
+        } else {
+            v0
+        }
+    };
+    Some(([cx0, cy0, cx1, cy1], [fu(cx0), fv(cy0), fu(cx1), fv(cy1)]))
+}
+
+#[cfg(test)]
+mod clip_tests {
+    use super::clip_quad;
+
+    const FRAME: [f32; 4] = [0.0, 0.0, 100.0, 50.0];
+
+    #[test]
+    fn a_quad_inside_the_frame_is_untouched() {
+        let (rect, uv) = clip_quad([10.0, 10.0, 20.0, 22.0], [0.0, 0.0, 1.0, 1.0], FRAME).unwrap();
+        assert_eq!(rect, [10.0, 10.0, 20.0, 22.0]);
+        assert_eq!(uv, [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn a_quad_past_the_frame_is_dropped() {
+        // A glyph on an overflow line below the frame
+        assert!(clip_quad([10.0, 60.0, 20.0, 72.0], [0.0, 0.0, 1.0, 1.0], FRAME).is_none());
+        // And one past the right edge
+        assert!(clip_quad([101.0, 10.0, 111.0, 22.0], [0.0, 0.0, 1.0, 1.0], FRAME).is_none());
+    }
+
+    #[test]
+    fn a_quad_on_the_edge_is_trimmed_with_its_texture() {
+        // Bottom half of the glyph hangs out: the quad and its v range halve
+        let (rect, uv) = clip_quad([10.0, 44.0, 20.0, 56.0], [0.2, 0.4, 0.4, 0.8], FRAME).unwrap();
+        assert_eq!(rect, [10.0, 44.0, 20.0, 50.0]);
+        assert!((uv[0] - 0.2).abs() < 1e-6 && (uv[2] - 0.4).abs() < 1e-6);
+        assert!((uv[1] - 0.4).abs() < 1e-6, "top v unchanged");
+        assert!((uv[3] - 0.6).abs() < 1e-6, "bottom v halves with the quad");
+    }
 }
