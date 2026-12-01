@@ -3,10 +3,16 @@ name: Release
 on:
   push:
     tags:
-      - 'v*'
+      - "v*"
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
+  # Keep debug symbols out of the shipped binaries
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -14,29 +20,36 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # The desktop app links system libraries (GTK, X11, Wayland), so every
+      # build runs on a native runner for its architecture instead of
+      # cross-compiling
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
-            archive: tar.gz
-          - target: x86_64-unknown-linux-musl
-            os: ubuntu-latest
-            archive: tar.gz
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
-            archive: tar.gz
+            os: ubuntu-24.04-arm
           - target: x86_64-apple-darwin
             os: macos-latest
-            archive: tar.gz
           - target: aarch64-apple-darwin
             os: macos-latest
-            archive: tar.gz
           - target: x86_64-pc-windows-msvc
             os: windows-latest
-            archive: zip
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check the tag matches the workspace version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match workspace version $version" >&2
+            exit 1
+          fi
+
+      - uses: ./.github/actions/linux-deps
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -44,63 +57,50 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
-
-      - name: Install cross-compilation tools
-        if: matrix.target == 'aarch64-unknown-linux-gnu'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-
-      - name: Install musl tools
-        if: matrix.target == 'x86_64-unknown-linux-musl'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools
+          key: release-${{ matrix.target }}
 
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }} -p repub-cli
+        run: cargo build --release --locked --target ${{ matrix.target }} -p repub -p repub-cli
 
-      - name: Create archive (Unix)
-        if: matrix.os != 'windows-latest'
+      - name: Package (Unix)
+        if: runner.os != 'Windows'
         run: |
-          mkdir -p dist
-          cp target/${{ matrix.target }}/release/repub-cli dist/repub
-          cd dist
-          tar -czvf ../repub-${{ matrix.target }}.tar.gz *
+          mkdir dist
+          cp target/${{ matrix.target }}/release/repub dist/
+          cp target/${{ matrix.target }}/release/repub-cli dist/
+          cp README.md LICENSE-APACHE LICENSE-MIT dist/
+          tar -czf repub-${{ matrix.target }}.tar.gz -C dist .
 
-      - name: Create archive (Windows)
-        if: matrix.os == 'windows-latest'
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           mkdir dist
-          cp target/${{ matrix.target }}/release/repub-cli.exe dist/repub.exe
+          Copy-Item target/${{ matrix.target }}/release/repub.exe, target/${{ matrix.target }}/release/repub-cli.exe dist/
+          Copy-Item README.md, LICENSE-APACHE, LICENSE-MIT dist/
           Compress-Archive -Path dist/* -DestinationPath repub-${{ matrix.target }}.zip
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: repub-${{ matrix.target }}
-          path: repub-${{ matrix.target }}.${{ matrix.archive }}
+          path: repub-${{ matrix.target }}.*
+          if-no-files-found: error
 
   release:
-    name: Create Release
+    name: Publish release
+    if: github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           path: artifacts
+          merge-multiple: true
 
-      - name: Create release
-        uses: softprops/action-gh-release@v1
+      - uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/**/*
+          files: artifacts/*
           generate_release_notes: true
-          draft: false
-          prerelease: ${{ contains(github.ref, 'alpha') || contains(github.ref, 'beta') || contains(github.ref, 'rc') }}
+          prerelease: ${{ contains(github.ref_name, '-') }}

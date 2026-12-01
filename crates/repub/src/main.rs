@@ -2,6 +2,9 @@
 //!
 //! Launch the Repub GUI application.
 
+// Keep Windows from opening a console window behind the app
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use repub_ui::RepubApp;
 
 fn main() -> eframe::Result<()> {
